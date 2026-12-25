@@ -1,4 +1,4 @@
-# SQLInsight - Python dependencies
+# SQL-Sniffer - Python dependencies
 # scikit-learn is pinned EXACTLY to match the version the committed model
 # artifacts (ml/artifacts/*.pkl/*.joblib) were trained with. This guarantees
 # the pre-trained model loads cleanly on macOS without retraining.

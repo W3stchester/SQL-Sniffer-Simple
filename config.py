@@ -1,4 +1,4 @@
-"""Central configuration for SQLInsight.
+"""Central configuration for SQL-Sniffer.
 
 All settings are read from environment variables (loaded from .env if present),
 with safe defaults so the project runs out-of-the-box after `pip install`.
@@ -36,7 +36,7 @@ TRAIN_DATASET = DATA_DIR / "Modified_SQL_Dataset.csv"
 EVAL_DATASET = DATA_DIR / "clean_sql_dataset.csv"
 
 # ---- Database & logs ----
-DB_PATH = RUNTIME_DIR / "sqlinsight.db"
+DB_PATH = RUNTIME_DIR / "sql-sniffer.db"
 ACCESS_LOG_PATH = Path(os.getenv("ACCESS_LOG_PATH", str(LOGS_DIR / "access.log")))
 if not ACCESS_LOG_PATH.is_absolute():
     ACCESS_LOG_PATH = BASE_DIR / ACCESS_LOG_PATH
@@ -44,20 +44,5 @@ if not ACCESS_LOG_PATH.is_absolute():
 # ---- Web server ----
 HOST = os.getenv("HOST", "127.0.0.1")
 PORT = int(os.getenv("PORT", "5000"))
-SECRET = os.getenv("SQLINSIGHT_SECRET", "dev-secret")
-
-# ---- Email alerts ----
-ALERTS_ENABLED = os.getenv("ALERTS_ENABLED", "false").lower() in ("1", "true", "yes")
-SMTP_HOST = os.getenv("SMTP_HOST", "smtp.gmail.com")
-SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
-SMTP_USER = os.getenv("SMTP_USER", "")
-# Gmail app passwords are shown with spaces for readability; strip them.
-SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "").replace(" ", "")
-ALERT_FROM = os.getenv("ALERT_FROM", SMTP_USER)
-ALERT_TO = os.getenv("ALERT_TO", SMTP_USER)
-ALERT_COOLDOWN_SECONDS = int(os.getenv("ALERT_COOLDOWN_SECONDS", "60"))
-
-# ---- Geolocation ----
-IPINFO_TOKEN = os.getenv("IPINFO_TOKEN", "").strip()
 
 VERSION = "1.0.0"

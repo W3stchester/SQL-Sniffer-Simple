@@ -1,4 +1,4 @@
-"""SQLInsight Flask application.
+"""SQL-Sniffer Flask application.
 
 Serves the REST API and the pre-built React dashboard (frontend/dist). Running
 this single file is enough to use the whole product:
@@ -8,7 +8,8 @@ this single file is enough to use the whole product:
 Endpoints (all JSON):
     GET  /api/health           service + model status
     GET  /api/model            model metadata + metrics (ml/artifacts/metrics.json)
-    POST /api/scan             {query, source_ip?, source?} -> detection result
+    POST /api/scan             {query, source?} -> detection result
+    POST /api/reset            clear recorded detections
     GET  /api/events           recent events  (?limit=&verdict=)
     GET  /api/stats            aggregated dashboard statistics
 """
@@ -18,6 +19,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from urllib.parse import quote
 
 from flask import Flask, jsonify, request, send_from_directory
 
@@ -26,12 +28,9 @@ sys.path.insert(0, str(_BACKEND_DIR))
 sys.path.insert(0, str(_BACKEND_DIR.parent))
 
 import accesslog  # noqa: E402
-import alerts  # noqa: E402
 import database  # noqa: E402
 import detection  # noqa: E402
-import geoip  # noqa: E402
 from config import (  # noqa: E402
-    ALERTS_ENABLED,
     FRONTEND_DIST,
     HOST,
     METRICS_PATH,
@@ -42,7 +41,7 @@ from config import (  # noqa: E402
 app = Flask(__name__, static_folder=None)
 database.init_db()
 
-DEFAULT_UA = "SQLInsight-Client"
+DEFAULT_UA = "SQL-Sniffer-Client"
 
 
 @app.get("/api/health")
@@ -51,7 +50,6 @@ def health():
         status="ok",
         version=VERSION,
         model_loaded=detection.model_loaded(),
-        alerts_enabled=ALERTS_ENABLED,
     )
 
 
@@ -69,36 +67,24 @@ def scan():
     if not query:
         return jsonify(error="missing 'query'"), 400
 
-    source_ip = data.get("source_ip") or request.remote_addr or "127.0.0.1"
     source = data.get("source") or "scanner"
     method = (data.get("method") or "GET").upper()
     user_agent = data.get("user_agent") or request.headers.get("User-Agent", DEFAULT_UA)
     path = data.get("path") or "/search"
 
     result = detection.detect(query)
-    geo = geoip.geolocate(source_ip)
-
-    # Write an Apache-style access log line (feeds the standalone monitor too).
-    from urllib.parse import quote
     log_line = accesslog.write_access_log(
-        source_ip, method, f"{path}?q={quote(query)}", user_agent=user_agent
+        method, f"{path}?q={quote(query)}", user_agent=user_agent
     )
 
     event = {
         **result,
-        "source_ip": source_ip,
         "method": method,
         "path": path,
         "user_agent": user_agent,
         "source": source,
         "log_line": log_line.strip(),
-        **geo,
-        "alerted": 0,
     }
-
-    if result["prediction"] == 1:
-        if alerts.send_alert(event):
-            event["alerted"] = 1
 
     event_id = database.insert_event(event)
     event["id"] = event_id
@@ -125,7 +111,6 @@ def stats():
     if METRICS_PATH.exists():
         m = json.loads(METRICS_PATH.read_text())
         data["model"] = m.get("headline", {})
-        data["model"]["generalisation"] = m.get("experiment_2_unseen", {})
     return jsonify(data)
 
 
@@ -137,7 +122,7 @@ def spa(resource: str = ""):
         return jsonify(error="not found"), 404
     if not FRONTEND_DIST.exists():
         return (
-            "<h1>SQLInsight backend is running</h1>"
+            "<h1>SQL-Sniffer backend is running</h1>"
             "<p>Frontend not built yet. Run <code>cd frontend &amp;&amp; npm install &amp;&amp; npm run build</code>, "
             "or use the API at <code>/api/health</code>.</p>",
             200,
@@ -149,7 +134,7 @@ def spa(resource: str = ""):
 
 
 def main() -> None:
-    print(f"SQLInsight v{VERSION}  |  model_loaded={detection.model_loaded()}  alerts={ALERTS_ENABLED}")
+    print(f"SQL-Sniffer v{VERSION}  |  model_loaded={detection.model_loaded()}")
     print(f"Dashboard: http://{HOST}:{PORT}")
     app.run(host=HOST, port=PORT, debug=bool(os.getenv("FLASK_DEBUG")), threaded=True)
 

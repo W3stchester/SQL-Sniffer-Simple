@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# SQLInsight — one-time setup (macOS / Linux).
+# SQL-Sniffer — one-time setup (macOS / Linux).
 # Creates a virtualenv, installs deps, prepares .env, and ensures the model +
 # dashboard are ready. Safe to re-run.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-echo "==> SQLInsight setup"
+echo "==> SQL-Sniffer setup"
 
 # 1. Python check
 if ! command -v python3 >/dev/null 2>&1; then
@@ -29,7 +29,7 @@ pip install -r requirements.txt
 
 # 4. .env
 if [ ! -f ".env" ]; then
-  echo "==> Creating .env from .env.example (edit it to enable email alerts)"
+  echo "==> Creating .env from .env.example"
   cp .env.example .env
 fi
 

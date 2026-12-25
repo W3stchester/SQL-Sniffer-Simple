@@ -1,4 +1,4 @@
-"""SQLInsight smoke test.
+"""SQL-Sniffer smoke test.
 
 Validates the core pipeline without needing a running server (imports the
 detection + database layers directly), then, if a server is reachable on
@@ -32,8 +32,8 @@ BENIGN = [
     "john_doe_2024",
     "blue running shoes",
     "best restaurants near me",
-    "select a good book",          # English containing 'select'
-    "track my order from friday",  # realistic e-commerce search
+    "select a good book",
+    "track my order from friday",
     "reset my password",
 ]
 
@@ -69,9 +69,8 @@ def test_database() -> None:
     ev = {
         "query": "smoke' OR 1=1--", "prediction": 1, "confidence": 0.99,
         "verdict": "Suspicious", "attack_type": "Tautology / Auth Bypass",
-        "source_ip": "203.0.113.7", "method": "GET", "path": "/search",
-        "user_agent": "smoke", "country": "US", "region": "x", "city": "y",
-        "lat": 1.0, "lon": 2.0, "source": "test", "alerted": 0,
+        "method": "GET", "path": "/search",
+        "user_agent": "smoke", "source": "test",
     }
     eid = database.insert_event(ev)
     check("db insert returns id", isinstance(eid, int) and eid > 0)
@@ -95,7 +94,7 @@ def test_live_api() -> None:
 
 
 def main() -> None:
-    print("SQLInsight smoke test")
+    print("SQL-Sniffer smoke test")
     print("-" * 40)
     test_model_loaded()
     test_detection()

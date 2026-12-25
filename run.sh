@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SQLInsight — start the server (macOS / Linux).
+# SQL-Sniffer — start the server (macOS / Linux).
 # Runs setup automatically on first use, then serves the API + dashboard.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -19,7 +19,7 @@ fi
 
 PORT="${PORT:-5000}"
 echo ""
-echo "==> SQLInsight running at http://127.0.0.1:${PORT}"
+echo "==> SQL-Sniffer running at http://127.0.0.1:${PORT}"
 echo "    Generate demo traffic in another terminal:  python backend/simulate_traffic.py 60 0.35"
 echo "    Press Ctrl+C to stop."
 echo ""

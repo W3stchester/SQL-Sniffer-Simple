@@ -1,9 +1,8 @@
-"""Standalone real-time log monitor (thesis-faithful, Appendix B).
+"""Standalone real-time log monitor.
 
 Tails an Apache/Nginx access log with ``tail -f``, extracts the query string
 from each request, classifies it with the trained model, and on a malicious
-verdict records the event and fires an email alert -- the exact pipeline from
-the thesis server-side deployment, generalised to also feed the dashboard DB.
+verdict records the event in the dashboard database.
 
 Usage:
     python backend/monitor.py                 # tails ACCESS_LOG_PATH from .env
@@ -21,10 +20,8 @@ sys.path.insert(0, str(_BACKEND_DIR))
 sys.path.insert(0, str(_BACKEND_DIR.parent))
 
 import accesslog  # noqa: E402
-import alerts  # noqa: E402
 import database  # noqa: E402
 import detection  # noqa: E402
-import geoip  # noqa: E402
 from config import ACCESS_LOG_PATH  # noqa: E402
 
 
@@ -36,21 +33,13 @@ def predict_log_entry(log_line: str) -> str:
     if result["prediction"] != 1:
         return "Normal"
 
-    ip = accesslog.extract_ip(log_line)
-    geo = geoip.geolocate(ip)
     event = {
         **result,
-        "source_ip": ip,
         "method": "GET",
         "path": log_line.split('"')[1].split(" ")[1].split("?")[0] if '"' in log_line else "/",
         "user_agent": accesslog.extract_user_agent(log_line),
         "source": "monitor",
-        "log_line": log_line.strip(),
-        **geo,
-        "alerted": 0,
     }
-    if alerts.send_alert(event):
-        event["alerted"] = 1
     database.insert_event(event)
     return "Suspicious"
 

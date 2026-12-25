@@ -1,12 +1,12 @@
 """Demo traffic generator.
 
 Sends a realistic mix of benign and malicious requests to the running API so the
-dashboard populates with live detections, attack types and geographic spread.
+dashboard populates with live detections and attack types.
 
 Usage:
     python backend/simulate_traffic.py            # ~40 mixed requests
     python backend/simulate_traffic.py 200 0.35   # 200 requests, 35% malicious
-    python backend/simulate_traffic.py loop        # continuous stream
+    python backend/simulate_traffic.py loop       # continuous stream
 """
 from __future__ import annotations
 
@@ -20,9 +20,10 @@ API = "http://127.0.0.1:5000/api/scan"
 
 BENIGN = [
     "john_doe_2024", "iphone 15 pro max", "best pizza near me", "blue running shoes",
-    "how to learn python", "weather tomorrow", "[email protected]", "order status 48213",
-    "wireless headphones", "gardening tips for spring", "annual report 2025", "reset my password",
-    "4-bedroom house muscat", "flight to dubai", "samsung galaxy s24", "coffee machine reviews",
+    "how to learn python", "weather tomorrow", "order status 48213",
+    "wireless headphones", "gardening tips for spring", "annual report 2025",
+    "reset my password", "4-bedroom house muscat", "flight to dubai",
+    "samsung galaxy s24", "coffee machine reviews",
 ]
 MALICIOUS = [
     "admin' OR '1'='1", "admin' OR '1'='1' --", "' OR 1=1--", "1' UNION SELECT NULL,NULL--",
@@ -32,21 +33,16 @@ MALICIOUS = [
     "' UNION SELECT table_name FROM information_schema.tables--", "1); DROP TABLE members;--",
     "' OR 'x'='x", "1 AND 1=utl_inaddr.get_host_address((SELECT user FROM dual))",
 ]
-# Public IPs from varied regions for geographic spread on the dashboard.
-IPS = [
-    "45.83.91.10", "103.21.244.2", "185.220.101.5", "200.55.12.7", "5.39.10.20",
-    "41.86.42.9", "1.32.244.1", "212.95.50.8", "190.2.130.4", "77.88.55.66",
-    "8.8.8.8", "203.0.113.45", "151.101.1.69", "92.63.197.10", "176.65.4.22",
+UAS = [
+    "sqlmap/1.7", "Mozilla/5.0 (Windows NT 10.0)", "curl/8.4.0",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15)", "python-requests/2.31",
 ]
-UAS = ["sqlmap/1.7", "Mozilla/5.0 (Windows NT 10.0)", "curl/8.4.0",
-       "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15)", "python-requests/2.31"]
 
 
-def send(query: str, malicious_hint: bool) -> None:
+def send(query: str) -> None:
     try:
         r = requests.post(API, json={
             "query": query,
-            "source_ip": random.choice(IPS),
             "user_agent": random.choice(UAS),
             "source": "demo",
         }, timeout=5)
@@ -60,9 +56,9 @@ def send(query: str, malicious_hint: bool) -> None:
 
 def one_round(p_malicious: float) -> None:
     if random.random() < p_malicious:
-        send(random.choice(MALICIOUS), True)
+        send(random.choice(MALICIOUS))
     else:
-        send(random.choice(BENIGN), False)
+        send(random.choice(BENIGN))
 
 
 def main() -> None:

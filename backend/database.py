@@ -1,4 +1,4 @@
-"""SQLite event store for SQLInsight.
+"""SQLite event store for SQL-Sniffer.
 
 A single ``events`` table records every inspected request. Both the live API
 (backend/app.py) and the standalone log monitor (backend/monitor.py) write here,
@@ -26,17 +26,10 @@ CREATE TABLE IF NOT EXISTS events (
     confidence  REAL    NOT NULL,
     verdict     TEXT    NOT NULL,
     attack_type TEXT,
-    source_ip   TEXT,
     method      TEXT,
     path        TEXT,
     user_agent  TEXT,
-    country     TEXT,
-    region      TEXT,
-    city        TEXT,
-    lat         REAL,
-    lon         REAL,
-    source      TEXT,
-    alerted     INTEGER DEFAULT 0
+    source      TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
 CREATE INDEX IF NOT EXISTS idx_events_pred ON events(prediction);
@@ -62,8 +55,7 @@ def _now() -> str:
 def insert_event(event: dict) -> int:
     fields = [
         "ts", "query", "prediction", "confidence", "verdict", "attack_type",
-        "source_ip", "method", "path", "user_agent", "country", "region",
-        "city", "lat", "lon", "source", "alerted",
+        "method", "path", "user_agent", "source",
     ]
     event.setdefault("ts", _now())
     values = [event.get(f) for f in fields]
@@ -92,7 +84,7 @@ def clear_events() -> int:
     try:
         _conn().execute("DELETE FROM sqlite_sequence WHERE name='events'")
     except sqlite3.OperationalError:
-        pass  # sqlite_sequence may not exist yet
+        pass
     _conn().commit()
     return cur.rowcount
 
@@ -107,14 +99,12 @@ def get_stats() -> dict:
     total = scalar("SELECT COUNT(*) FROM events")
     attacks = scalar("SELECT COUNT(*) FROM events WHERE prediction = 1")
     normal = total - attacks
-    alerts = scalar("SELECT COUNT(*) FROM events WHERE alerted = 1")
 
     since_24h = (datetime.now(timezone.utc) - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
     attacks_24h = scalar(
         "SELECT COUNT(*) FROM events WHERE prediction = 1 AND ts >= ?", (since_24h,)
     )
 
-    # Hourly time series for the last 24h.
     timeseries = []
     rows = {
         r["bucket"]: (r["attacks"], r["normal"])
@@ -132,7 +122,12 @@ def get_stats() -> dict:
     for i in range(23, -1, -1):
         b = (now - timedelta(hours=i)).strftime("%Y-%m-%dT%H")
         atk, nrm = rows.get(b, (0, 0))
-        timeseries.append({"bucket": b + ":00Z", "hour": b[-2:] + ":00", "attacks": int(atk or 0), "normal": int(nrm or 0)})
+        timeseries.append({
+            "bucket": b + ":00Z",
+            "hour": b[-2:] + ":00",
+            "attacks": int(atk or 0),
+            "normal": int(nrm or 0),
+        })
 
     by_type = [
         {"type": r["attack_type"] or "Unknown", "count": int(r["n"])}
@@ -141,32 +136,15 @@ def get_stats() -> dict:
             "GROUP BY attack_type ORDER BY n DESC"
         ).fetchall()
     ]
-    by_country = [
-        {"country": r["country"] or "Unknown", "count": int(r["n"])}
-        for r in c.execute(
-            "SELECT country, COUNT(*) n FROM events WHERE prediction=1 "
-            "GROUP BY country ORDER BY n DESC LIMIT 10"
-        ).fetchall()
-    ]
-    top_ips = [
-        {"ip": r["source_ip"] or "?", "count": int(r["n"]), "country": r["country"]}
-        for r in c.execute(
-            "SELECT source_ip, country, COUNT(*) n FROM events WHERE prediction=1 "
-            "GROUP BY source_ip ORDER BY n DESC LIMIT 8"
-        ).fetchall()
-    ]
 
     return {
         "totals": {
             "requests": total,
             "attacks": attacks,
             "normal": normal,
-            "alerts": alerts,
             "attack_rate": round(100 * attacks / total, 1) if total else 0.0,
         },
         "last_24h": {"attacks": attacks_24h},
         "timeseries": timeseries,
         "by_type": by_type,
-        "by_country": by_country,
-        "top_ips": top_ips,
     }

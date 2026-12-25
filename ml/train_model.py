@@ -1,4 +1,4 @@
-"""Train and evaluate the SQLInsight logistic-regression detector.
+"""Train and evaluate the SQL-Sniffer logistic-regression detector.
 
 Experiment 1 (within-distribution): train/test 80/20 split of
     data/Modified_SQL_Dataset.csv          (~30.9k rows)

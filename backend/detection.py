@@ -1,4 +1,4 @@
-"""SQLInsight detection service.
+"""SQL-Sniffer detection service.
 
 Loads the trained logistic-regression model + feature vectorizer and exposes a
 single ``detect(query)`` entry point. Mirrors the thesis deployment, which loads

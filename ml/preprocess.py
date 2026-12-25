@@ -1,4 +1,4 @@
-"""Shared preprocessing & feature extraction for SQLInsight.
+"""Shared preprocessing & feature extraction for SQL-Sniffer.
 
 Used by both training (ml/train_model.py) and inference (backend/detection.py)
 so the exact same transformation is applied everywhere.
