@@ -1,5 +1,7 @@
 # ---- Secrets (NEVER commit) ----
 .env
+.env.*
+!.env.example
 *.local
 
 # ---- Python ----
@@ -11,22 +13,32 @@ venv/
 env/
 .pytest_cache/
 .mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
 
 # ---- Node / frontend ----
 node_modules/
 frontend/.vite/
+*.tsbuildinfo
+*.log
 npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
 
-# ---- Thesis build (keep scripts + figures + .docx/.pdf; ignore temp renders) ----
-docs/thesis/build/pages/
+# ---- Thesis files (local only, do not commit) ----
+docs/thesis/
 
 # NOTE: frontend/dist/ is intentionally COMMITTED so the Mac can serve the
 # pre-built dashboard with Python only (no npm build required).
 
 # ---- Runtime state (regenerated at run time) ----
-runtime/*.db
-runtime/*.db-journal
-logs/*.log
+runtime/
+logs/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
 
 # ---- Editor / harness ----
 .claude/

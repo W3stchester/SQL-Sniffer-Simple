@@ -5,11 +5,7 @@
 :root {
   color-scheme: dark;
   --canvas: #0b0e14;
-  --sidebar: #0e121a;
   --panel: #12161f;
-  --panel-elevated: #171d29;
-  --panel-hover: #1b2231;
-  --input-bg: #0c1017;
   --border: rgba(148, 163, 184, 0.13);
   --border-strong: rgba(148, 163, 184, 0.24);
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);

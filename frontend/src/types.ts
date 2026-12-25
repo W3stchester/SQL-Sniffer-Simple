@@ -16,9 +16,6 @@ export interface ScanEvent {
   ts: string
   method: string | null
   path: string | null
-  source: string | null
-  user_agent?: string | null
-  log_line?: string | null
 }
 
 export interface EventsResponse {
@@ -32,15 +29,13 @@ export interface ConfusionMatrix {
   tp: number
 }
 
-export interface ExperimentMetrics {
+interface ExperimentMetrics {
   accuracy: number
   precision: number
   recall: number
   f1: number
   confusion_matrix: ConfusionMatrix
   samples: number
-  train_size?: number
-  test_size?: number
 }
 
 export interface Headline {
@@ -53,14 +48,10 @@ export interface Headline {
 export interface ModelResponse {
   headline: Headline
   experiment_1: ExperimentMetrics
-  experiment_2_full: ExperimentMetrics
   experiment_2_unseen: ExperimentMetrics
   model: string
-  model_params?: Record<string, unknown>
   features: { n_features: number; vectorizer?: string }
-  datasets?: Record<string, unknown>
   sklearn_version?: string
-  generated_at?: string
 }
 
 export interface TimeseriesBucket {
@@ -90,13 +81,5 @@ export interface StatsResponse {
     precision: number
     recall: number
     f1: number
-    generalisation: {
-      accuracy: number
-      precision: number
-      recall: number
-      f1: number
-      samples: number
-      confusion_matrix: ConfusionMatrix
-    }
   }
 }
