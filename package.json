@@ -1,0 +1,12 @@
+{
+  "name": "sql-sniffer",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "npm --prefix frontend run dev",
+    "build": "npm --prefix frontend run build",
+    "preview": "npm --prefix frontend run preview",
+    "lint": "npx --prefix frontend tsc -p frontend/tsconfig.app.json --noEmit"
+  }
+}
