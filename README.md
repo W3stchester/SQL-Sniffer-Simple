@@ -48,7 +48,7 @@ From the project root:
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r backend/requirements.txt
 cp .env.example .env   # optional: configure HOST and PORT
 python backend/app.py
 ```
@@ -111,7 +111,8 @@ sql-sniffer/
 │   ├── database.py         # SQLite event store + statistics
 │   ├── accesslog.py        # Access log writer & parser (no IP logging)
 │   ├── monitor.py          # Standalone tail -f log monitor
-│   └── simulate_traffic.py # Demo traffic generator
+│   ├── simulate_traffic.py # Demo traffic generator
+│   └── requirements.txt    # Pinned Python dependencies
 ├── ml/
 │   ├── preprocess.py       # Dataset loader + feature vectorizer
 │   ├── train_model.py      # Model training & evaluation
@@ -122,7 +123,6 @@ sql-sniffer/
 │   └── smoke_test.py       # Detection, DB, and optional live API smoke test
 ├── docs/                   # Project documentation
 ├── config.py               # Central configuration (.env driven)
-├── requirements.txt        # Pinned Python dependencies
 ├── setup.sh / run.sh       # One-time setup & startup scripts
 └── .env.example            # HOST and PORT template
 ```

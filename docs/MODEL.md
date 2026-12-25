@@ -308,7 +308,7 @@ order of seconds-to-a-minute on a modern laptop.
   the `headline` + `experiment_2_unseen` blocks into `GET /api/stats` for the
   dashboard's model panel.
 
-> **Version pinning.** `requirements.txt` pins `scikit-learn==1.8.0` — the exact
+> **Version pinning.** `backend/requirements.txt` pins `scikit-learn==1.8.0` — the exact
 > version the committed artifacts were trained with — so the pre-trained pickle loads
 > cleanly without retraining. If you retrain on a different scikit-learn version,
 > keep the pin and the artifacts in sync.

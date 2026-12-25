@@ -44,7 +44,7 @@ Your shell prompt should now show `(.venv)`. (`.venv/` is gitignored.)
 ## 4. Install dependencies
 
 ```bash
-pip install -r requirements.txt
+pip install -r backend/requirements.txt
 ```
 
 This installs scikit-learn (pinned to `1.8.0`), NumPy, SciPy, pandas, joblib,
@@ -237,7 +237,7 @@ re-created empty on next start (`database.init_db()`).
 | `model_loaded=False` on startup / `/api/health` | Model artifacts missing from `ml/artifacts/`. | Run `python ml/train_model.py` to regenerate `ML_model.pkl` + `vectorizer.joblib` (see [MODEL.md](MODEL.md)). |
 | `Model artifacts not found. Run python ml/train_model.py first.` | Same as above (raised by `backend/detection.py`). | Same as above. |
 | `Address already in use` / port 5000 busy | Another process (often macOS AirPlay Receiver) holds port 5000. | Set `PORT=5050` in `.env`, **or** disable *System Settings → General → AirDrop & Handoff → AirPlay Receiver*. |
-| Pickle load error / scikit-learn version warning | Installed scikit-learn differs from the artifacts' `1.8.0`. | Reinstall with the pin (`pip install -r requirements.txt`), or retrain with `python ml/train_model.py`. |
+| Pickle load error / scikit-learn version warning | Installed scikit-learn differs from the artifacts' `1.8.0`. | Reinstall with the pin (`pip install -r backend/requirements.txt`), or retrain with `python ml/train_model.py`. |
 | `UnicodeDecodeError` reading a dataset | A dataset file has non-UTF-8 bytes. | Already handled by the loader (`encoding_errors="replace"`); ensure you use `ml/preprocess.py:load_dataset()` / `python ml/train_model.py`. |
 | Dashboard shows "Frontend not built yet" page | `frontend/dist/` is absent. | It is meant to be committed. If missing, rebuild it (see below) or use the API directly. |
 | Demo generator prints "is the server running?" | The Flask app is not running. | Start `python backend/app.py` first, then run `backend/simulate_traffic.py`. |
@@ -263,7 +263,7 @@ The build is committed so Mac users never need this to run SQL-Sniffer.
 # One-time setup
 git clone <repo-url> SQL-Sniffer && cd SQL-Sniffer
 python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r backend/requirements.txt
 
 # Run the dashboard + API
 python backend/app.py                      # http://127.0.0.1:5000

@@ -37,7 +37,7 @@ store that the dashboard visualises.
 Everything required to run is committed to the repository: the model is
 pre-trained (`ml/artifacts/ML_model.pkl` + `vectorizer.joblib`) and the React app
 is pre-built into `frontend/dist/`. On a fresh macOS machine the only setup step is
-`pip install -r requirements.txt` — no Node build, no model training.
+`pip install -r backend/requirements.txt` — no Node build, no model training.
 
 ### Data flow
 

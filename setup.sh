@@ -25,7 +25,7 @@ source .venv/bin/activate
 # 3. Dependencies
 echo "==> Installing Python dependencies"
 python -m pip install --upgrade pip >/dev/null
-pip install -r requirements.txt
+pip install -r backend/requirements.txt
 
 # 4. .env
 if [ ! -f ".env" ]; then
