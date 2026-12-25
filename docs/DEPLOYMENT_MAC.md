@@ -1,10 +1,7 @@
 # SQL-Sniffer — Deployment on macOS
 
-SQL-Sniffer is designed to **clone and run** on macOS: the React dashboard is
-pre-built into `frontend/dist/` and the ML model is pre-trained into
-`ml/artifacts/`, both committed to the repository. The only setup step is installing
-the Python dependencies — **no Node build, no model training**. This matches the
-thesis's target environment (macOS 64-bit, Python 3.12).
+SQL-Sniffer runs as a Flask API and a separate React dashboard on macOS.
+The pre-trained model is committed in `ml/artifacts/`.
 
 ---
 
@@ -14,10 +11,8 @@ thesis's target environment (macOS 64-bit, Python 3.12).
 |-------------|---------|-------|
 | macOS | 64-bit | Thesis target platform. |
 | Python | **3.12+** | `python3 --version`. Ships with modern macOS or via [python.org](https://www.python.org/) / Homebrew. |
+| Node.js / npm | Required for the dashboard | Used to run Vite. |
 | git | any recent | To clone the repository. |
-
-No Node.js / npm is needed to *run* SQL-Sniffer (only to *rebuild* the frontend, which
-is optional — see [§8](#8-optional-rebuilding-the-frontend)).
 
 ---
 
@@ -58,7 +53,7 @@ Flask, `requests`, and `python-dotenv`.
 
 ## 5. Run
 
-The model and frontend are already built, so just start the Flask app:
+Start the Flask API:
 
 ```bash
 python backend/app.py
@@ -67,26 +62,32 @@ python backend/app.py
 You should see:
 
 ```
-SQL-Sniffer v1.0.0  |  model_loaded=True  alerts=False
-Dashboard: http://127.0.0.1:5000
+SQL-Sniffer v1.0.0  |  model_loaded=True
+API: http://127.0.0.1:5000
 ```
 
-Open the dashboard at **<http://127.0.0.1:5000>**.
+In a second terminal, from the project root:
+
+```bash
+npm --prefix frontend install
+npm run dev
+```
+
+Open the dashboard at **<http://localhost:3000>**.
 
 Quick API check:
 
 ```bash
 curl http://127.0.0.1:5000/api/health
-# {"status":"ok","version":"1.0.0","model_loaded":true,"alerts_enabled":false}
+# {"status":"ok","version":"1.0.0","model_loaded":true}
 ```
 
 > If the repository ships a convenience launcher (`./run.sh`), it simply activates
 > the venv and runs `python backend/app.py`; either approach is equivalent. The
 > canonical command is `python backend/app.py`.
 
-Host and port come from `.env` (`HOST`, `PORT`; defaults `127.0.0.1:5000`). To expose
-the dashboard on your LAN, set `HOST=0.0.0.0` (understand the security implications
-first).
+The API host and port come from `.env` (defaults `127.0.0.1:5000`). If you
+change the API port, update `BACKEND_PORT` in `frontend/vite.config.ts` to match.
 
 ---
 
@@ -96,7 +97,7 @@ With the server running, populate the dashboard with a realistic mix of benign a
 malicious detections (`backend/simulate_traffic.py` posts to `POST /api/scan`):
 
 ```bash
-# In a second terminal (venv activated):
+# In another terminal (venv activated):
 python backend/simulate_traffic.py 60 0.35     # 60 requests, ~35% malicious
 ```
 
@@ -236,16 +237,15 @@ re-created empty on next start (`database.init_db()`).
 |---------|-------|-----|
 | `model_loaded=False` on startup / `/api/health` | Model artifacts missing from `ml/artifacts/`. | Run `python ml/train_model.py` to regenerate `ML_model.pkl` + `vectorizer.joblib` (see [MODEL.md](MODEL.md)). |
 | `Model artifacts not found. Run python ml/train_model.py first.` | Same as above (raised by `backend/detection.py`). | Same as above. |
-| `Address already in use` / port 5000 busy | Another process (often macOS AirPlay Receiver) holds port 5000. | Set `PORT=5050` in `.env`, **or** disable *System Settings → General → AirDrop & Handoff → AirPlay Receiver*. |
+| `Address already in use` / port 5000 busy | Another process (often macOS AirPlay Receiver) holds port 5000. | Set `PORT=5050` in `.env` and `BACKEND_PORT = 5050` in `frontend/vite.config.ts`, **or** disable *System Settings → General → AirDrop & Handoff → AirPlay Receiver*. |
 | Pickle load error / scikit-learn version warning | Installed scikit-learn differs from the artifacts' `1.8.0`. | Reinstall with the pin (`pip install -r backend/requirements.txt`), or retrain with `python ml/train_model.py`. |
 | `UnicodeDecodeError` reading a dataset | A dataset file has non-UTF-8 bytes. | Already handled by the loader (`encoding_errors="replace"`); ensure you use `ml/preprocess.py:load_dataset()` / `python ml/train_model.py`. |
-| Dashboard shows "Frontend not built yet" page | `frontend/dist/` is absent. | It is meant to be committed. If missing, rebuild it (see below) or use the API directly. |
+| Dashboard does not open on port 3000 | The Vite server is not running or port 3000 is busy. | Run `npm run dev` and use the address printed by Vite. |
 | Demo generator prints "is the server running?" | The Flask app is not running. | Start `python backend/app.py` first, then run `backend/simulate_traffic.py`. |
 | Monitor sees no events on a real log | Wrong path, no read permission, or no query strings in requests. | Verify `ACCESS_LOG_PATH`, check file permissions, and confirm requests include `?param=...` query strings. |
 | No alert emails | `ALERTS_ENABLED` false, SMTP not set, within per-IP cooldown, or using a normal password. | Set `ALERTS_ENABLED=true`, fill SMTP creds, use a Gmail **App Password**, and wait past `ALERT_COOLDOWN_SECONDS`. |
 
-### (Optional) Rebuilding the frontend
-Only needed if you change the React source. Requires Node.js + npm:
+### (Optional) Building static frontend files
 
 ```bash
 cd frontend
@@ -253,7 +253,7 @@ npm install
 npm run build      # outputs to frontend/dist/
 ```
 
-The build is committed so Mac users never need this to run SQL-Sniffer.
+The generated files are local. Flask does not serve them.
 
 ---
 
@@ -264,11 +264,13 @@ The build is committed so Mac users never need this to run SQL-Sniffer.
 git clone <repo-url> SQL-Sniffer && cd SQL-Sniffer
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r backend/requirements.txt
+npm --prefix frontend install
 
-# Run the dashboard + API
+# Run the API and dashboard in separate terminals
 python backend/app.py                      # http://127.0.0.1:5000
+npm run dev                                # http://localhost:3000
 
-# Demo traffic (second terminal)
+# Demo traffic (another terminal)
 python backend/simulate_traffic.py 60 0.35
 python backend/simulate_traffic.py loop
 
