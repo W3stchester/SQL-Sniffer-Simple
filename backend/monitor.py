@@ -1,8 +1,7 @@
 """Standalone real-time log monitor.
 
-Tails an Apache/Nginx access log with ``tail -f``, extracts the query string
-from each request, classifies it with the trained model, and on a malicious
-verdict records the event in the dashboard database.
+Tails an Apache/Nginx access log with ``tail -f``, classifies the URL parameter
+values, and records one verdict per inspected request in the dashboard database.
 
 Usage:
     python backend/monitor.py                 # tails ACCESS_LOG_PATH from .env
@@ -26,22 +25,24 @@ from config import ACCESS_LOG_PATH  # noqa: E402
 
 
 def predict_log_entry(log_line: str) -> str:
-    query = accesslog.extract_query(log_line)
-    if not query:
-        return "Normal"
-    result = detection.detect(query)
-    if result["prediction"] != 1:
-        return "Normal"
+    request = accesslog.extract_request(log_line)
+    if request is None or not request[2]:
+        return "Uninspected"
+    method, path, values = request
+    result = max(
+        (detection.detect(value) for value in values),
+        key=lambda event: (event["prediction"], event["confidence"]),
+    )
 
     event = {
         **result,
-        "method": "GET",
-        "path": log_line.split('"')[1].split(" ")[1].split("?")[0] if '"' in log_line else "/",
+        "method": method,
+        "path": path,
         "user_agent": accesslog.extract_user_agent(log_line),
         "source": "monitor",
     }
     database.insert_event(event)
-    return "Suspicious"
+    return result["verdict"]
 
 
 def _follow_with_tail(path: Path):

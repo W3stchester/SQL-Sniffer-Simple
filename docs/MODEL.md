@@ -149,14 +149,13 @@ natural logistic-regression boundary, validated to catch the canonical attack
 classes while holding precision around 98.5% on unseen data.
 
 ### Training procedure
-1. Fit the feature pipeline on the **full** training corpus
-   (`Modified_SQL_Dataset.csv`).
-2. **Experiment 1:** 80/20 *stratified* split (`train_test_split`,
-   `random_state=42`) → evaluate on the held-out 20%.
-3. **Deployed model:** refit `LogisticRegression` on **100%** of the training data
+1. **Experiment 1:** use one test fold from `StratifiedGroupKFold` (five folds,
+   `random_state=42`). Group queries by lowercase text with normalized whitespace.
+   Fit the vectorizer and classifier on the training fold only.
+2. **Deployed model:** fit a separate vectorizer and `LogisticRegression` on **100%** of the training data
    (this is what ships in `ML_model.pkl`).
-4. **Experiment 2:** evaluate the deployed model on the generalisation dataset
-   (`clean_sql_dataset.csv`), reported two ways (full and unseen-only).
+3. **Experiment 2:** evaluate the deployed model on `clean_sql_dataset.csv`,
+   reporting both the full set and the subset with no normalized match in training.
 
 ---
 
@@ -169,10 +168,10 @@ percentages; confusion-matrix counts are absolute.
 
 | Metric | Value |
 |--------|------:|
-| Accuracy | **99.71%** |
-| Precision | **99.96%** |
-| Recall | **99.25%** |
-| F1-score | **99.60%** |
+| Accuracy | **99.39%** |
+| Precision | **99.51%** |
+| Recall | **98.81%** |
+| F1-score | **99.16%** |
 | Test samples | 6,184 |
 | Train samples | 24,734 |
 
@@ -180,10 +179,8 @@ Confusion matrix (test set, n = 6,184):
 
 | | Predicted benign | Predicted malicious |
 |---|---:|---:|
-| **Actual benign** | TN = 3,907 | FP = 1 |
-| **Actual malicious** | FN = 17 | TP = 2,259 |
-
-Essentially one false positive across 3,908 benign queries.
+| **Actual benign** | TN = 3,897 | FP = 11 |
+| **Actual malicious** | FN = 27 | TP = 2,249 |
 
 ### Experiment 2 (full) — `clean_sql_dataset.csv`, thesis style
 
@@ -191,7 +188,7 @@ Essentially one false positive across 3,908 benign queries.
 |--------|------:|
 | Accuracy | **92.36%** |
 | Precision | **98.74%** |
-| Recall | **86.52%** |
+| Recall | **86.53%** |
 | F1-score | **92.23%** |
 | Samples | 148,324 |
 
@@ -199,37 +196,32 @@ Confusion matrix (n = 148,324):
 
 | | Predicted benign | Predicted malicious |
 |---|---:|---:|
-| **Actual benign** | TN = 69,716 | FP = 859 |
-| **Actual malicious** | FN = 10,480 | TP = 67,269 |
+| **Actual benign** | TN = 69,715 | FP = 860 |
+| **Actual malicious** | FN = 10,471 | TP = 67,278 |
 
 ### Experiment 2 (unseen-only) — the honest generalisation number
 
-**Important finding.** The training set (`Modified_SQL_Dataset.csv`) is ~entirely
-contained within the evaluation set (`clean_sql_dataset.csv`) — roughly 20.8% of the
-clean dataset's rows are exact training queries. Reporting on the full clean set
-therefore re-scores rows the model has already seen and inflates the result. We
-report **both** the thesis-style "full" number (above) **and** the honest
-**unseen-only** number, which excludes every clean-dataset query that appears in the
-training set (≈79% of the clean set, 117,346 rows):
+The evaluation CSV overlaps the training CSV. The **unseen-only** result
+excludes rows whose queries match training after lowercasing and normalizing
+whitespace, leaving 106,601 rows (about 72% of the full evaluation CSV).
 
 | Metric | Value |
 |--------|------:|
-| Accuracy | **90.35%** |
-| Precision | **98.49%** |
-| Recall | **84.23%** |
-| F1-score | **90.80%** |
-| Samples | 117,346 |
+| Accuracy | **89.39%** |
+| Precision | **98.14%** |
+| Recall | **81.21%** |
+| F1-score | **88.87%** |
+| Samples | 106,601 |
 
-Confusion matrix (unseen-only, n = 117,346):
+Confusion matrix (unseen-only, n = 106,601):
 
 | | Predicted benign | Predicted malicious |
 |---|---:|---:|
-| **Actual benign** | TN = 50,138 | FP = 859 |
-| **Actual malicious** | FN = 10,461 | TP = 55,888 |
+| **Actual benign** | TN = 50,133 | FP = 857 |
+| **Actual malicious** | FN = 10,450 | TP = 45,161 |
 
-The honest unseen-only accuracy (90.35%) is the number to cite for real-world
-generalisation. It is conservative and still **beats the thesis's second-experiment
-baseline of 84.51%**.
+The dashboard highlights the unseen-only result. It measures generalisation
+to this dataset; it does not establish performance on production traffic.
 
 > Methodology note: this train-in-eval contamination is itself a finding. The
 > thesis's Experiment 2 evaluates on a dataset that overlaps its training data;
@@ -244,12 +236,12 @@ baseline of 84.51%**.
 
 | Experiment | Metric | Thesis SQL-Sniffer | This reproduction | Δ |
 |------------|--------|------------------:|------------------:|---|
-| Exp 1 (held-out 20%) | Accuracy | 99.08% | **99.71%** | +0.63 |
-| Exp 1 | Precision | 99.03% | **99.96%** | +0.93 |
-| Exp 1 | Recall | 98.47% | **99.25%** | +0.78 |
-| Exp 1 | F1 | 98.75% | **99.60%** | +0.85 |
+| Exp 1 (grouped holdout) | Accuracy | 99.08% | **99.39%** | +0.31 |
+| Exp 1 | Precision | 99.03% | **99.51%** | +0.48 |
+| Exp 1 | Recall | 98.47% | **98.81%** | +0.34 |
+| Exp 1 | F1 | 98.75% | **99.16%** | +0.41 |
 | Exp 2 (full clean set) | Accuracy | 84.51% | **92.36%** | +7.85 |
-| Exp 2 (unseen-only) | Accuracy | — (not reported) | **90.35%** | — |
+| Exp 2 (unseen-only) | Accuracy | — (not reported) | **89.39%** | — |
 
 The reproduction improves every Experiment 1 metric and, even using the stricter
 unseen-only methodology, exceeds the thesis's Experiment 2 accuracy by ~5.8 points
@@ -267,16 +259,15 @@ precision (≈98.5%) with solid recall — far fewer false alarms for an adminis
 | Naive Bayes classifier | 93.3% | 20,474 |
 | Thesis SQL-Sniffer — Experiment 1 | 99.08% | 148,326* |
 | Thesis SQL-Sniffer — Experiment 2 | 84.51% | 148,326 |
-| **This reproduction — Experiment 1** | **99.71%** | 30,918 train pool |
+| **This reproduction — Experiment 1** | **99.39%** | 30,918 train pool |
 | **This reproduction — Exp 2 (full)** | **92.36%** | 148,324 |
-| **This reproduction — Exp 2 (unseen)** | **90.35%** | 117,346 |
+| **This reproduction — Exp 2 (unseen)** | **89.39%** | 106,601 |
 
 \* Table 8 in the thesis lists 148,326 for both SQL-Sniffer rows; the per-experiment
 training/testing splits differ (Tables 6 and 7).
 
-This reproduction's within-distribution accuracy (99.71%) is the highest in the
-table, and its honest cross-dataset generalisation (90.35%) sits well above the
-classical baselines (LDA 73.21%, Naive Bayes 93.3% on a smaller set) while being a
+The grouped holdout accuracy is 99.39%, and unseen-only accuracy is 89.39%.
+The other studies use different datasets, which limits direct comparison. This is a
 lightweight logistic-regression model — no neural network required.
 
 ---
@@ -290,23 +281,23 @@ python ml/train_model.py
 This:
 1. Loads `data/Modified_SQL_Dataset.csv` (train) and `data/clean_sql_dataset.csv`
    (eval) via `ml/preprocess.py:load_dataset()`.
-2. Fits the feature pipeline; runs Experiment 1 (80/20 split); refits the final
-   model on 100% of training data; runs Experiment 2 (full + unseen-only).
+2. Runs Experiment 1 with a grouped split and fits a separate model on 100% of
+   the training data for Experiment 2 (full and unseen-only).
 3. Writes the three artifacts to `ml/artifacts/`:
    - `ML_model.pkl` — the deployed `LogisticRegression`.
    - `vectorizer.joblib` — the fitted feature `Pipeline`.
    - `metrics.json` — all metrics + metadata (sklearn version, params, feature
      count, dataset rows, the three experiments, and a `headline` block).
 
-`random_state=42` makes Experiment 1's split reproducible. Training takes on the
-order of seconds-to-a-minute on a modern laptop.
+`random_state=42` makes the Experiment 1 split reproducible.
+Use `--holdout-only` to run it without replacing deployment artifacts, or
+`--eval-dataset PATH` to supply a different evaluation CSV.
 
 ### How the artifacts are consumed
 - **`backend/detection.py`** loads `ML_model.pkl` + `vectorizer.joblib`
   (`functools.lru_cache`, so once per process) and serves every `detect()` call.
-- **`backend/app.py`** serves `metrics.json` verbatim at `GET /api/model`, and folds
-  the `headline` + `experiment_2_unseen` blocks into `GET /api/stats` for the
-  dashboard's model panel.
+- **`backend/app.py`** serves `metrics.json` at `GET /api/model` and includes
+  the unseen-only headline metrics in `GET /api/stats`.
 
 > **Version pinning.** `backend/requirements.txt` pins `scikit-learn==1.8.0` — the exact
 > version the committed artifacts were trained with — so the pre-trained pickle loads
@@ -320,7 +311,7 @@ order of seconds-to-a-minute on a modern laptop.
 Echoing the thesis's *Challenges and Limitations* (Section 6.5) and consistent with
 the measured results:
 
-- **Recall on unseen data.** On the unseen-only set, recall is 84.23% (FN = 10,461):
+- **Recall on unseen data.** On the unseen-only set, recall is 81.21% (FN = 10,450):
   some genuinely malicious queries are missed. This is the central
   precision/recall trade-off in IDS — the deployed threshold (0.5) favours precision
   (~98.5%) to avoid blocking legitimate traffic, which means more false negatives.

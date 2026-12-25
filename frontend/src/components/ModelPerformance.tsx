@@ -36,8 +36,10 @@ export default function ModelPerformance({
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-            {/* Headline metrics + experiment comparison */}
             <div className="space-y-4 lg:col-span-2">
+              <div className="text-[11.5px] font-semibold text-[#647084]">
+                Independent evaluation · unseen queries
+              </div>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 <Metric label="Accuracy" value={model.headline.accuracy} />
                 <Metric label="Precision" value={model.headline.precision} />
@@ -76,27 +78,25 @@ export default function ModelPerformance({
               <div className="flex items-start gap-2 rounded-md border border-[rgba(148,163,184,0.13)] bg-[#0c1017] p-3 text-[12px] text-[#8b95a7]">
                 <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#38bdf8]" />
                 <span>
-                  Outperforms the thesis baseline{' '}
+                  The model missed{' '}
                   <span className="font-mono font-semibold text-[#cbd5e1]">
-                    84.51% → 90.35%
+                    {model.experiment_2_unseen.confusion_matrix.fn.toLocaleString()}
                   </span>{' '}
-                  on unseen data, demonstrating strong generalisation beyond the
-                  training distribution.
+                  attacks on the unseen evaluation set.
                 </span>
               </div>
             </div>
 
-            {/* Confusion matrix */}
             <div>
               <div className="mb-2 flex items-center justify-between text-[11.5px]">
                 <span className="font-semibold text-[#647084]">
                   Confusion Matrix
                 </span>
                 <span className="font-mono text-[#647084]">
-                  Exp 1 · {compactNumber(model.experiment_1.samples)} test
+                  Exp 2 (unseen) · {compactNumber(model.experiment_2_unseen.samples)} test
                 </span>
               </div>
-              <ConfusionGrid cm={model.experiment_1.confusion_matrix} />
+              <ConfusionGrid cm={model.experiment_2_unseen.confusion_matrix} />
             </div>
           </div>
         )}

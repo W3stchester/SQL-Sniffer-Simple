@@ -49,7 +49,7 @@ flowchart TD
     A -->|"POST /api/scan (inline mode)"| API["Flask API<br/>backend/app.py"]
 
     LOG -->|"tail -f"| MON["Log monitor<br/>backend/monitor.py"]
-    MON -->|"extract_query()"| DET
+    MON -->|"extract_request()"| DET
     API -->|"detect(query)"| DET
 
     subgraph DETECTION["Detection — backend/detection.py"]
@@ -88,7 +88,7 @@ nine numbered stages. Each maps to a concrete module/function in this repository
 | 5 | **Evaluate Model** | `ml/train_model.py:_scores()` | Accuracy / precision / recall / F1 + confusion matrix. Results in `ml/artifacts/metrics.json`. |
 | 6 | **Save / Export** | `ml/train_model.py` (`joblib.dump`) | Writes `ML_model.pkl`, `vectorizer.joblib`, `metrics.json` — matching the thesis's separate model + vectorizer artifacts. |
 | 7 | **Integrate Web App with Model** | `backend/app.py` + `backend/detection.py` | Model loaded once (cached) and called inline from `POST /api/scan`. |
-| 8 | **Parse Logs** | `backend/accesslog.py` (`extract_ip`, `extract_query`, `extract_user_agent`) + `backend/monitor.py` | Combined-log parsing; `extract_query` is faithful to the thesis server code (Appendix B). |
+| 8 | **Parse Logs** | `backend/accesslog.py` + `backend/monitor.py` | Extracts and classifies all non-empty URL parameter values. |
 | 9 | **Detect / Alert** | `backend/detection.py:detect()`, `backend/alerts.py:send_alert()`, `backend/geoip.py` | Verdict from the model; on malicious, enrich with geo and email the admin. |
 | — | **Dashboard (Stage "11")** | `frontend/` (built to `frontend/dist/`), data from `backend/database.py:get_stats()` via `/api/stats` | Real-time monitoring UI: totals, time series, attack types, geography. |
 
@@ -152,14 +152,16 @@ attack type, country, and top source IPs — all from the `events` table.
 ### Log monitor — `backend/monitor.py`
 Standalone thesis-faithful follower. Uses `tail -f -n 0 <path>` via `subprocess`
 when available, and falls back to a pure-Python tail (seek-to-end + poll) when
-`tail` is missing (e.g. on Windows). For each new line it extracts the query,
-classifies it, and on a malicious verdict records the event and fires an alert.
+`tail` is missing (e.g. on Windows). It stores one normal or suspicious event
+per inspected request. Requests without usable URL parameters are uninspected,
+and standard access logs do not contain request bodies. For body data, submit
+the relevant text from your application to `POST /api/scan`.
 
 ### Access logging & parsing — `backend/accesslog.py`
-`write_access_log()` appends an Apache combined-log line for every API request so
-the standalone monitor always has a realistic feed to tail. `extract_ip()`,
-`extract_query()`, and `extract_user_agent()` parse log lines; `extract_query()`
-returns the URL-decoded value of the first query-string parameter (e.g. `q=...`).
+`write_access_log()` writes a sample log line for each API scan. When using both
+ingestion paths, point the monitor at your web server's log, since API scans are
+already counted. `extract_request()` reads the method, path, and URL-decoded
+parameter values from each log line.
 
 ### Email alerts — `backend/alerts.py`
 `send_alert(event)` sends an HTML + plain-text security alert over Gmail SMTP
@@ -263,7 +265,7 @@ itself writes).
 |---|---|---|
 | Entry point | `backend/app.py` (`POST /api/scan`) | `backend/monitor.py` |
 | Trigger | Incoming HTTP POST | New line appended to access log |
-| Query source | JSON `query` field | `extract_query()` from the log line |
+| Query source | JSON `query` field | URL parameter values from `extract_request()` |
 | Writes to access log? | Yes (feeds Mode B) | No (it reads the log) |
 | Writes to SQLite? | Yes | Yes |
 | Fires email alerts? | Yes (on malicious) | Yes (on malicious) |

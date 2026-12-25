@@ -69,7 +69,7 @@ export default function KpiCards({ stats, modelAccuracy }: KpiProps) {
       <Kpi
         icon={<Gauge className="h-4 w-4 text-[#10b981]" />}
         valueColor="text-[#6ee7b7]"
-        label="Model Accuracy"
+        label="Accuracy on Unseen Data"
         value={`${(modelAccuracy ?? stats.model.accuracy).toFixed(2)}%`}
         sub={`F1 ${stats.model.f1.toFixed(1)} · P ${stats.model.precision.toFixed(1)}`}
         spark={spark}

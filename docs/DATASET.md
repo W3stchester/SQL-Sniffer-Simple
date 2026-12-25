@@ -78,8 +78,8 @@ queries the model already memorised during training, which inflates the apparent
 generalisation. SQL-Sniffer therefore reports Experiment 2 **two ways**:
 
 - **Full** (thesis style): all 148,324 rows → 92.36% accuracy.
-- **Unseen-only** (honest): only the 117,346 rows whose `Query` never appears in the
-  training set (~79% of the clean dataset) → **90.35% accuracy**.
+- **Unseen-only**: 106,601 rows with no training match after lowercasing and
+  normalizing whitespace (~72% of the clean dataset) → **89.39% accuracy**.
 
 The unseen-only number is the one to cite for real-world generalisation. The
 exclusion is computed in `ml/train_model.py`:
@@ -90,7 +90,7 @@ unseen_mask = ~eval_df["Query"].str.strip().isin(train_queries)
 ```
 
 `metrics.json` records this explicitly via `datasets.overlap_note`:
-*"train is ~entirely contained in eval; unseen-only excludes it."*
+*"unseen-only excludes queries that match training after lowercasing and normalizing whitespace."*
 
 ---
 

@@ -9,12 +9,12 @@ import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import unquote_plus
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from config import ACCESS_LOG_PATH  # noqa: E402
 
-_REQ_RE = re.compile(r'"(GET|POST|PUT|DELETE|HEAD)\s(\S+)\sHTTP')
+_REQ_RE = re.compile(r'"([A-Z][A-Z0-9_-]*) (\S+) HTTP/\d+(?:\.\d+)?"')
 
 
 def write_access_log(method: str, path: str, status: int = 200,
@@ -30,18 +30,18 @@ def write_access_log(method: str, path: str, status: int = 200,
     return line
 
 
-def extract_query(log_line: str) -> str:
-    """Extract the query string value from an access-log line."""
-    m = _REQ_RE.search(log_line)
-    if not m:
-        return ""
-    target = m.group(2)
-    if "?" not in target:
-        return ""
-    qs = target.split("?", 1)[1]
-    first = qs.split("&", 1)[0]
-    value = first.split("=", 1)[1] if "=" in first else first
-    return unquote(value.replace("+", " "))
+def extract_request(log_line: str) -> tuple[str, str, list[str]] | None:
+    """Extract the method, path and non-empty URL parameter values."""
+    match = _REQ_RE.search(log_line)
+    if not match:
+        return None
+    method, target = match.groups()
+    path, _, query = target.partition("?")
+    values = [
+        unquote_plus(field.split("=", 1)[-1])
+        for field in query.split("&")
+    ]
+    return method, path, [value for value in values if value.strip()]
 
 
 def extract_user_agent(log_line: str) -> str | None:

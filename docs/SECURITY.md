@@ -18,7 +18,7 @@ an offensive one and that it handles secrets and input safely.
 | 3 | Input validation | ✅ | `/api/scan` requires a non-empty `query`, returns 400 otherwise; payloads are length-bounded when rendered/emailed (`[:500]`). |
 | 4 | XSS / output encoding | ✅ | The dashboard is React (auto-escapes). The email body interpolates the payload into HTML — payload is truncated and shown inside `<code>`; recipients are the admins themselves. |
 | 5 | SSRF / geolocation | ✅ | Geo lookups hit a fixed provider (ipinfo.io or ip-api.com) with a 4s timeout; the user never controls the URL. Private/loopback IPs are resolved locally with no network call. |
-| 6 | Log-injection safety | ✅ | The monitor's `extract_query` parses only the request-line query string; a crafted payload cannot break out of the parser to forge new events. |
+| 6 | Log monitor scope | — | The monitor classifies URL parameter values from a configured access log. Use a log produced by a trusted server. |
 | 7 | Dependency hygiene | ✅ | `scikit-learn` pinned (pickle compatibility); other deps constrained to safe ranges. |
 | 8 | Email abuse / flooding | ✅ | STARTTLS enforced; per-IP cooldown (`ALERT_COOLDOWN_SECONDS`) prevents alert storms; alerting failures never crash detection. |
 

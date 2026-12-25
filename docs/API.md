@@ -77,18 +77,18 @@ the full document):
   "datasets": {
     "train": { "file": "Modified_SQL_Dataset.csv", "rows": 30918 },
     "eval":  { "file": "clean_sql_dataset.csv", "rows": 148324 },
-    "overlap_note": "train is ~entirely contained in eval; unseen-only excludes it"
+    "overlap_note": "unseen-only excludes queries that match training after lowercasing and normalizing whitespace"
   },
-  "experiment_1":        { "accuracy": 99.71, "precision": 99.96, "recall": 99.25, "f1": 99.6,
-                           "confusion_matrix": { "tn": 3907, "fp": 1, "fn": 17, "tp": 2259 },
+  "experiment_1":        { "accuracy": 99.39, "precision": 99.51, "recall": 98.81, "f1": 99.16,
+                           "confusion_matrix": { "tn": 3897, "fp": 11, "fn": 27, "tp": 2249 },
                            "samples": 6184, "train_size": 24734, "test_size": 6184 },
-  "experiment_2_full":   { "accuracy": 92.36, "precision": 98.74, "recall": 86.52, "f1": 92.23,
-                           "confusion_matrix": { "tn": 69716, "fp": 859, "fn": 10480, "tp": 67269 },
+  "experiment_2_full":   { "accuracy": 92.36, "precision": 98.74, "recall": 86.53, "f1": 92.23,
+                           "confusion_matrix": { "tn": 69715, "fp": 860, "fn": 10471, "tp": 67278 },
                            "samples": 148324 },
-  "experiment_2_unseen": { "accuracy": 90.35, "precision": 98.49, "recall": 84.23, "f1": 90.8,
-                           "confusion_matrix": { "tn": 50138, "fp": 859, "fn": 10461, "tp": 55888 },
-                           "samples": 117346 },
-  "headline": { "accuracy": 99.71, "precision": 99.96, "recall": 99.25, "f1": 99.6 }
+  "experiment_2_unseen": { "accuracy": 89.39, "precision": 98.14, "recall": 81.21, "f1": 88.87,
+                           "confusion_matrix": { "tn": 50133, "fp": 857, "fn": 10450, "tp": 45161 },
+                           "samples": 106601 },
+  "headline": { "accuracy": 89.39, "precision": 98.14, "recall": 81.21, "f1": 88.87 }
 }
 ```
 
@@ -306,18 +306,10 @@ curl http://127.0.0.1:5000/api/stats
     { "ip": "45.83.91.10", "count": 8, "country": "NL" }
   ],
   "model": {
-    "accuracy": 99.71,
-    "precision": 99.96,
-    "recall": 99.25,
-    "f1": 99.6,
-    "generalisation": {
-      "accuracy": 90.35,
-      "precision": 98.49,
-      "recall": 84.23,
-      "f1": 90.8,
-      "confusion_matrix": { "tn": 50138, "fp": 859, "fn": 10461, "tp": 55888 },
-      "samples": 117346
-    }
+    "accuracy": 89.39,
+    "precision": 98.14,
+    "recall": 81.21,
+    "f1": 88.87
   }
 }
 ```
@@ -334,7 +326,7 @@ curl http://127.0.0.1:5000/api/stats
 | `by_type` | array | Attack counts grouped by `attack_type`, descending. |
 | `by_country` | array | Attack counts by country (top 10), descending. |
 | `top_ips` | array | Top 8 attacking IPs: `{ip, count, country}`. |
-| `model` | object | `headline` metrics (Experiment 1) + `generalisation` (Experiment 2 unseen-only). Present only if `metrics.json` exists. |
+| `model` | object | Unseen-only headline metrics (Experiment 2). Present only if `metrics.json` exists. |
 
 ---
 
