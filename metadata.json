@@ -1,0 +1,5 @@
+{
+  "name": "SQLInsight",
+  "description": "Machine-learning intrusion detection system and live monitoring dashboard for SQL injection attacks.",
+  "requestFramePermissions": []
+}

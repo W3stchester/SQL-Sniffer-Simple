@@ -1,0 +1,18 @@
+{
+  "name": "sql-sniffer",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "workspaces": [
+    "frontend"
+  ],
+  "scripts": {
+    "dev": "node server.js",
+    "build": "npm --prefix frontend run build",
+    "start": "node server.js",
+    "lint": "npx tsc -p frontend/tsconfig.app.json --noEmit && node --check server.js"
+  },
+  "dependencies": {
+    "express": "^5.3.0"
+  }
+}
