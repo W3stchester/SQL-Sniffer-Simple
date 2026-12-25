@@ -139,7 +139,6 @@ function pythonApiProxy(): Plugin {
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), pythonApiProxy()],
-  // Relative base so Flask can serve the built assets from any mount point.
   base: './',
   server: {
     host: '0.0.0.0',

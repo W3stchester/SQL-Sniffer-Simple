@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SQL-Sniffer — one-time setup (macOS / Linux).
-# Creates a virtualenv, installs deps, prepares .env, and ensures the model +
-# dashboard are ready. Safe to re-run.
+# Creates a virtualenv, installs Python deps, prepares .env, and ensures the
+# model is ready. Safe to re-run.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -41,17 +41,5 @@ else
   echo "    model artifacts present — skipping training"
 fi
 
-# 6. Frontend build (pre-built & committed; rebuild only if missing AND npm exists)
-if [ ! -f "frontend/dist/index.html" ]; then
-  if command -v npm >/dev/null 2>&1; then
-    echo "==> frontend/dist missing — building dashboard"
-    ( cd frontend && npm install && npm run build )
-  else
-    echo "WARN: frontend/dist not found and npm not installed; the API will work but the dashboard UI won't."
-  fi
-else
-  echo "    dashboard build present — skipping"
-fi
-
 echo ""
-echo "==> Setup complete. Start the app with:  ./run.sh"
+echo "==> Backend setup complete. Start the API with: ./run.sh"

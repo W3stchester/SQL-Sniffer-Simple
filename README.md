@@ -53,7 +53,7 @@ cp .env.example .env   # optional: configure HOST and PORT
 python backend/app.py
 ```
 
-The API runs on **http://127.0.0.1:5000** (and also serves `frontend/dist/` when built).
+The Flask API runs on **http://127.0.0.1:5000**. Check it at `/api/health`.
 
 ### 2. Frontend (React / Vite)
 
@@ -65,7 +65,8 @@ npm install
 npm run dev
 ```
 
-Vite proxies `/api` requests directly to `http://127.0.0.1:5000`.
+Open the dashboard at **http://localhost:3000**. Vite proxies `/api` requests to
+`http://127.0.0.1:5000`.
 
 ### 3. Generate demo traffic (optional)
 
@@ -75,11 +76,13 @@ python backend/simulate_traffic.py 60 0.35     # 60 requests, ~35% malicious
 python backend/simulate_traffic.py loop        # continuous stream
 ```
 
-### 4. One-command run (macOS / Linux)
+### 4. Backend launcher (macOS / Linux)
 
 ```bash
 ./run.sh
 ```
+
+Start the dashboard separately as shown in step 2.
 
 ### 5. Smoke test
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SQL-Sniffer — start the server (macOS / Linux).
-# Runs setup automatically on first use, then serves the API + dashboard.
+# Runs setup automatically on first use, then starts the API.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -17,9 +17,9 @@ if [ ! -f "ml/artifacts/ML_model.pkl" ]; then
   python ml/train_model.py
 fi
 
-PORT="${PORT:-5000}"
 echo ""
-echo "==> SQL-Sniffer running at http://127.0.0.1:${PORT}"
+echo "==> Starting the SQL-Sniffer API"
+echo "    Start the dashboard in another terminal: npm run dev"
 echo "    Generate demo traffic in another terminal:  python backend/simulate_traffic.py 60 0.35"
 echo "    Press Ctrl+C to stop."
 echo ""

@@ -21,7 +21,6 @@ ML_DIR = BASE_DIR / "ml"
 ARTIFACTS_DIR = ML_DIR / "artifacts"
 LOGS_DIR = BASE_DIR / "logs"
 RUNTIME_DIR = BASE_DIR / "runtime"
-FRONTEND_DIST = BASE_DIR / "frontend" / "dist"
 
 for _d in (LOGS_DIR, RUNTIME_DIR, ARTIFACTS_DIR):
     _d.mkdir(parents=True, exist_ok=True)

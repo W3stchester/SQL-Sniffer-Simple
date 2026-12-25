@@ -20,6 +20,8 @@ htmlcov/
 # ---- Node / frontend ----
 node_modules/
 frontend/.vite/
+/frontend/dist/
+frontend/dist/
 *.tsbuildinfo
 *.log
 npm-debug.log*
@@ -28,9 +30,6 @@ yarn-error.log*
 
 # ---- Thesis files (local only, do not commit) ----
 docs/thesis/
-
-# NOTE: frontend/dist/ is intentionally COMMITTED so the Mac can serve the
-# pre-built dashboard with Python only (no npm build required).
 
 # ---- Runtime state (regenerated at run time) ----
 runtime/

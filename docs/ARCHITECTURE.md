@@ -17,11 +17,11 @@ the SQLite schema, the HTTP API contract, and the two detection modes.
 
 ## 1. High-level overview
 
-SQL-Sniffer is a single Flask application (`backend/app.py`) that:
+SQL-Sniffer has a Flask API (`backend/app.py`) and a separate React dashboard.
+The Flask application:
 
-1. Serves a pre-built React dashboard from `frontend/dist/`.
-2. Exposes a small JSON REST API (`/api/...`).
-3. Classifies query strings with a pre-trained scikit-learn pipeline
+1. Exposes a small JSON REST API (`/api/...`).
+2. Classifies query strings with a pre-trained scikit-learn pipeline
    (a `CountVectorizer` feature union + `LogisticRegression`), loaded from
    `ml/artifacts/`.
 4. Persists every inspected request to an embedded SQLite database
@@ -34,10 +34,9 @@ extracts the query string from each request, runs the *same* model, and writes t
 the *same* SQLite database. Both detection paths therefore feed one shared event
 store that the dashboard visualises.
 
-Everything required to run is committed to the repository: the model is
-pre-trained (`ml/artifacts/ML_model.pkl` + `vectorizer.joblib`) and the React app
-is pre-built into `frontend/dist/`. On a fresh macOS machine the only setup step is
-`pip install -r backend/requirements.txt` — no Node build, no model training.
+The pre-trained model (`ml/artifacts/ML_model.pkl` + `vectorizer.joblib`) is
+committed to the repository. Install the Python dependencies for the API and the
+npm dependencies for the dashboard, then run them in separate processes.
 
 ### Data flow
 
@@ -65,7 +64,7 @@ flowchart TD
     GEO --> DB
 
     DB --> STATS["/api/stats, /api/events"]
-    STATS --> DASH["React dashboard<br/>frontend/dist/"]
+    STATS --> DASH["React dashboard<br/>Vite on port 3000"]
     ALERT --> ADMIN["Administrator inbox"]
 ```
 
@@ -139,11 +138,10 @@ Error-based, Command Execution, Comment Injection, Schema Enumeration, and a
 available (used by `/api/health`).
 
 ### Flask app — `backend/app.py`
-Hosts the REST API and serves the SPA. Calls `database.init_db()` at startup.
-Routes: `GET /api/health`, `GET /api/model`, `POST /api/scan`, `GET /api/events`,
-`GET /api/stats`, plus a catch-all that serves `frontend/dist/index.html` (with a
-helpful fallback page if the dashboard has not been built). Runs threaded; debug is
-gated behind the `FLASK_DEBUG` env var. See [API.md](API.md).
+Hosts the REST API and calls `database.init_db()` at startup. Routes include
+`GET /api/health`, `GET /api/model`, `POST /api/scan`, `GET /api/events`, and
+`GET /api/stats`. Runs threaded; debug is gated behind the `FLASK_DEBUG` env var.
+See [API.md](API.md).
 
 ### Event store — `backend/database.py`
 Thread-local SQLite connections (`check_same_thread=False`, `Row` factory). Defines
@@ -185,10 +183,8 @@ Configurable count and malicious ratio, plus a continuous `loop` mode.
 ### Frontend — `frontend/`
 A React 19 + TypeScript single-page app built with Vite, styled with Tailwind CSS,
 charts via `recharts`, icons via `lucide-react`. `frontend/src/types.ts` mirrors the
-backend JSON shapes. The production build is committed to `frontend/dist/`
-(intentionally not gitignored) so Flask can serve it with Python only. Vite uses a
-relative `base: './'` so the bundle works from any mount point, and a dev proxy
-forwards `/api` to `http://127.0.0.1:5000`.
+backend JSON shapes. Vite serves the dashboard on port 3000 and proxies `/api`
+to `http://127.0.0.1:5000`. `npm run build` generates `frontend/dist/` locally.
 
 ---
 

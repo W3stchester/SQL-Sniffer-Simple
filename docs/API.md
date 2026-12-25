@@ -338,15 +338,7 @@ curl http://127.0.0.1:5000/api/stats
 
 ---
 
-## GET / and /\<path\>
+## Undefined routes
 
-Serves the pre-built React single-page app from `frontend/dist/`.
-
-- `GET /` → `frontend/dist/index.html`.
-- `GET /<path>` → the matching static asset if it exists, otherwise
-  `index.html` (client-side routing fallback).
-- Any path beginning with `api/` that is not a defined endpoint returns
-  `404 {"error": "not found"}`.
-- If `frontend/dist/` does not exist, a small HTML page is returned explaining how
-  to build the frontend (`cd frontend && npm install && npm run build`) or to use the
-  API directly.
+Flask serves only the API. `GET /` returns `404`, and unknown `/api/` paths
+return `404 {"error": "not found"}`. The Vite dashboard runs separately on port 3000.

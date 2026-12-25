@@ -1,7 +1,6 @@
 """SQL-Sniffer Flask application.
 
-Serves the REST API and the pre-built React dashboard (frontend/dist). Running
-this single file is enough to use the whole product:
+Serves the REST API. Run the React dashboard separately with npm run dev.
 
     python backend/app.py
 
@@ -21,7 +20,7 @@ import sys
 from pathlib import Path
 from urllib.parse import quote
 
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, jsonify, request
 
 _BACKEND_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(_BACKEND_DIR))
@@ -31,7 +30,6 @@ import accesslog  # noqa: E402
 import database  # noqa: E402
 import detection  # noqa: E402
 from config import (  # noqa: E402
-    FRONTEND_DIST,
     HOST,
     METRICS_PATH,
     PORT,
@@ -114,28 +112,16 @@ def stats():
     return jsonify(data)
 
 
-# ---- Serve the pre-built React dashboard (frontend/dist) ----
-@app.get("/")
-@app.get("/<path:resource>")
-def spa(resource: str = ""):
-    if resource.startswith("api/"):
+@app.errorhandler(404)
+def not_found(error):
+    if request.path.startswith("/api/"):
         return jsonify(error="not found"), 404
-    if not FRONTEND_DIST.exists():
-        return (
-            "<h1>SQL-Sniffer backend is running</h1>"
-            "<p>Frontend not built yet. Run <code>cd frontend &amp;&amp; npm install &amp;&amp; npm run build</code>, "
-            "or use the API at <code>/api/health</code>.</p>",
-            200,
-        )
-    target = FRONTEND_DIST / resource
-    if resource and target.exists() and target.is_file():
-        return send_from_directory(FRONTEND_DIST, resource)
-    return send_from_directory(FRONTEND_DIST, "index.html")
+    return error
 
 
 def main() -> None:
     print(f"SQL-Sniffer v{VERSION}  |  model_loaded={detection.model_loaded()}")
-    print(f"Dashboard: http://{HOST}:{PORT}")
+    print(f"API: http://{HOST}:{PORT}")
     app.run(host=HOST, port=PORT, debug=bool(os.getenv("FLASK_DEBUG")), threaded=True)
 
 
