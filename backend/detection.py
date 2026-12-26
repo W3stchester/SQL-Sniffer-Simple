@@ -65,15 +65,24 @@ def classify_attack_type(query: str) -> str:
     return "Generic / Obfuscated"
 
 
+def _attack_scores(queries: list[str]):
+    model, vectorizer = _load()
+    positive_column = list(model.classes_).index(1)
+    return model.predict_proba(vectorizer.transform(queries))[:, positive_column]
+
+
+def predict_labels(queries: list[str]) -> list[int]:
+    """Apply the live detector's decision rule to a batch of queries."""
+    return (_attack_scores(queries) >= THRESHOLD).astype(int).tolist() if queries else []
+
+
 def detect(query: str) -> dict:
     """Classify a single query/payload.
 
     Returns: {query, prediction(0|1), confidence(float), verdict, attack_type}
     """
     query = "" if query is None else str(query)
-    model, vectorizer = _load()
-    X = vectorizer.transform([query])
-    proba = float(model.predict_proba(X)[0][1])
+    proba = float(_attack_scores([query])[0])
     prediction = int(proba >= THRESHOLD)
     return {
         "query": query,
