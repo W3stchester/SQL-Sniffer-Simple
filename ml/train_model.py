@@ -133,7 +133,7 @@ def main() -> None:
     ye = eval_df["Label"].to_numpy()
     pred_full = model.predict(Xe)
     exp2_full = _scores(ye, pred_full)
-    _print_block("Experiment 2: full clean dataset (thesis style)", exp2_full)
+    _print_block("Experiment 2: full clean dataset", exp2_full)
 
     train_queries = set(query_groups(train_df["Query"]))
     unseen_mask = ~query_groups(eval_df["Query"]).isin(train_queries)

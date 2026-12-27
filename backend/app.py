@@ -86,7 +86,6 @@ def scan():
 
 @app.post("/api/reset")
 def reset():
-    """Clear all recorded detections (resets the dashboard counters to zero)."""
     cleared = database.clear_events()
     return jsonify(status="ok", cleared=cleared)
 
