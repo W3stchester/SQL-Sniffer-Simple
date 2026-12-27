@@ -28,9 +28,6 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
-# ---- Thesis files (local only, do not commit) ----
-docs/thesis/
-
 # ---- Runtime state (regenerated at run time) ----
 runtime/
 logs/
@@ -40,8 +37,6 @@ logs/
 *.db-shm
 
 # ---- Editor / harness ----
-.claude/
-.idea/
 .vscode/
 
 # ---- OS ----
