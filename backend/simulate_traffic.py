@@ -1,8 +1,4 @@
-"""Demo traffic generator.
-
-Sends a realistic mix of benign and malicious requests to the running API so the
-dashboard populates with live detections and attack types.
-
+"""
 Usage:
     python backend/simulate_traffic.py            # ~40 mixed requests
     python backend/simulate_traffic.py 200 0.35   # 200 requests, 35% malicious

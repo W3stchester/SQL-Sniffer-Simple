@@ -1,14 +1,3 @@
-"""SQL-Sniffer detection service.
-
-Loads the trained logistic-regression model + feature vectorizer and exposes a
-single ``detect(query)`` entry point. Mirrors the thesis deployment, which loads
-``ML_model.pkl`` and the vectorizer artifact separately and runs
-``model.predict(vectorizer.transform([query]))``.
-
-A lightweight, regex-based ``classify_attack_type`` adds a human-readable attack
-category for the dashboard. It is purely descriptive -- the malicious/benign
-*verdict* always comes from the ML model, never from these rules.
-"""
 from __future__ import annotations
 
 import re

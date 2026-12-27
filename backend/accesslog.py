@@ -1,8 +1,3 @@
-"""Apache-style access logging + log parsing (without client IP tracking).
-
-The live API appends a combined-log line for every request so the standalone
-monitor (backend/monitor.py) has a realistic feed to tail.
-"""
 from __future__ import annotations
 
 import re

@@ -1,9 +1,3 @@
-"""SQLite event store for SQL-Sniffer.
-
-A single ``events`` table records every inspected request. Both the live API
-(backend/app.py) and the standalone log monitor (backend/monitor.py) write here,
-and the dashboard reads aggregated stats from it.
-"""
 from __future__ import annotations
 
 import sqlite3

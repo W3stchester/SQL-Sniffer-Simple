@@ -1,8 +1,4 @@
-"""Standalone real-time log monitor.
-
-Tails an Apache/Nginx access log with ``tail -f``, classifies the URL parameter
-values, and records one verdict per inspected request in the dashboard database.
-
+"""
 Usage:
     python backend/monitor.py                 # tails ACCESS_LOG_PATH from .env
     python backend/monitor.py /var/log/apache2/access.log

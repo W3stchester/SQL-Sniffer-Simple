@@ -1,11 +1,10 @@
-"""Train and evaluate the SQL-Sniffer logistic-regression detector.
-
+"""
 Experiment 1 (within-distribution): grouped train/test split (~80/20) of
     data/Modified_SQL_Dataset.csv          (~30.9k rows)
 Experiment 2 (generalisation): evaluate on
     data/clean_sql_dataset.csv             (~148.3k rows)
   reported two ways:
-    - full        : the whole clean dataset (thesis style)
+    - full        : the whole clean dataset
     - unseen-only : clean rows whose normalized Query never appears in training
                     (~79% of clean) -> the honest generalisation number.
 

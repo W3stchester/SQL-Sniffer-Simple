@@ -1,24 +1,3 @@
-"""Shared preprocessing & feature extraction for SQL-Sniffer.
-
-Used by both training (ml/train_model.py) and inference (backend/detection.py)
-so the exact same transformation is applied everywhere.
-
-Design (faithful to the thesis -- CountVectorizer + VarianceThreshold +
-LogisticRegression -- with accuracy-oriented improvements):
-
-  * Word features : CountVectorizer with an SQL-aware token pattern that keeps
-    punctuation (' " -- = ; ( ) ...) as tokens, since these carry strong
-    injection signal that the default tokenizer would discard.
-  * Char features : CountVectorizer over character n-grams (3-5), which captures
-    syntactic fingerprints of injection payloads and generalises far better to
-    unseen attacks than word tokens alone.
-  * VarianceThreshold removes (near-)constant columns, mirroring the thesis
-    pipeline's feature-reduction stage.
-
-The fitted vectorizer (a Pipeline) is saved separately from the classifier,
-matching the thesis deployment that loads ``ML_model.pkl`` and a vectorizer
-artifact independently.
-"""
 from __future__ import annotations
 
 from pathlib import Path
@@ -66,9 +45,5 @@ def build_vectorizer() -> Pipeline:
         max_features=60_000,
     )
     features = FeatureUnion([("word", word_vec), ("char", char_vec)])
-    # Thesis used VarianceThreshold(.0001 * (1 - .0001)), but with min_df already
-    # filtering rare terms that value also drops discriminative 2-doc bigrams
-    # (e.g. "union select"), hurting recall. threshold=0.0 keeps the stage
-    # (drops only constant/zero-variance columns) without that side effect.
     selector = VarianceThreshold(threshold=0.0)
     return Pipeline([("features", features), ("variance", selector)])

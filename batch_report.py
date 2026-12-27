@@ -1,4 +1,4 @@
-"""Compare ground-truth labels with Verdict and write a text report."""
+"""Compare ground-truth labels with Predict and write a text report."""
 from batch_csv import cli_parser, column, read_csv, run
 
 
@@ -11,12 +11,12 @@ def ratio(numerator: int, denominator: int) -> float | None:
 
 def report(args) -> None:
     headers, rows = read_csv(args.input_path)
-    verdict_index = column(headers, "Verdict")
-    if verdict_index is None:
-        raise ValueError("Missing Verdict column. Run batch_scan.py first.")
+    predict_index = column(headers, "Predict")
+    if predict_index is None:
+        raise ValueError("Missing Predict column. Run batch_scan.py first.")
     label_index = column(headers, "Label")
     if label_index is None:
-        original = [index for index in range(len(headers)) if index != verdict_index]
+        original = [index for index in range(len(headers)) if index != predict_index]
         query_index = column(headers, "Query")
         if len(original) < 2 or original[-1] == query_index:
             raise ValueError("No ground-truth label column. Provide Label or put labels in the last original column.")
@@ -25,8 +25,8 @@ def report(args) -> None:
     counts = [[0, 0], [0, 0]]
     skipped = 0
     for row_number, row in enumerate(rows, start=1):
-        actual, predicted = (row[index].strip().casefold() for index in (label_index, verdict_index))
-        for name, value in (("Label", actual), ("Verdict", predicted)):
+        actual, predicted = (row[index].strip().casefold() for index in (label_index, predict_index))
+        for name, value in (("Label", actual), ("Predict", predicted)):
             if value and value not in LABELS:
                 raise ValueError(
                     f"Data row {row_number}: invalid {name} {value[:60]!r}. "
@@ -40,7 +40,7 @@ def report(args) -> None:
     (tn, fp), (fn, tp) = counts
     evaluated = tn + fp + fn + tp
     if not evaluated:
-        raise ValueError("No rows have both a label and a verdict.")
+        raise ValueError("No rows have both a label and a predict.")
     recall = ratio(tp, tp + fn)
     specificity = ratio(tn, tn + fp)
     metrics = {
@@ -60,7 +60,7 @@ def report(args) -> None:
         "Positive class: 1 (Suspicious)",
         f"Total rows: {len(rows)}",
         f"Evaluated rows: {evaluated}",
-        f"Skipped rows (blank Label or Verdict): {skipped}",
+        f"Skipped rows (blank Label or Predict): {skipped}",
         f"Actual normal: {tn + fp}",
         f"Actual suspicious: {tp + fn}",
         f"Predicted normal: {tn + fn}",

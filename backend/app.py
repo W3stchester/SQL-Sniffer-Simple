@@ -1,9 +1,4 @@
-"""SQL-Sniffer Flask application.
-
-Serves the REST API. Run the React dashboard separately with npm run dev.
-
-    python backend/app.py
-
+"""
 Endpoints (all JSON):
     GET  /api/health           service + model status
     GET  /api/model            model metadata + metrics (ml/artifacts/metrics.json)
