@@ -19,10 +19,11 @@ BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
 ML_DIR = BASE_DIR / "ml"
 ARTIFACTS_DIR = ML_DIR / "artifacts"
+RESULTS_DIR = ML_DIR / "results"
 LOGS_DIR = BASE_DIR / "logs"
 RUNTIME_DIR = BASE_DIR / "runtime"
 
-for _d in (LOGS_DIR, RUNTIME_DIR, ARTIFACTS_DIR):
+for _d in (LOGS_DIR, RUNTIME_DIR, ARTIFACTS_DIR, RESULTS_DIR):
     _d.mkdir(parents=True, exist_ok=True)
 
 # ---- ML artifacts ----

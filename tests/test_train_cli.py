@@ -1,0 +1,635 @@
+"""Unit tests for ml/train_model.py CLI modes, config validation, and artifact safety.
+
+Uses lightweight stubs when scikit-learn / pandas / joblib are not installed so
+every branch of the CLI can still be verified with the Python standard library.
+"""
+from __future__ import annotations
+
+import csv
+import importlib
+import json
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+
+class _FakeSeries:
+    def __init__(self, data):
+        self._data = list(data)
+        self.iloc = self._ILoc(self._data)
+        self.str = self._StrAccessor(self._data)
+
+    class _ILoc:
+        def __init__(self, data):
+            self._data = data
+
+        def __getitem__(self, idx):
+            if isinstance(idx, list):
+                return _FakeSeries([self._data[i] for i in idx])
+            return self._data[idx]
+
+    class _StrAccessor:
+        def __init__(self, data):
+            self._data = data
+
+        def lower(self):
+            return _FakeSeries([str(x).lower() for x in self._data])
+
+        def strip(self):
+            return _FakeSeries([str(x).strip() for x in self._data])
+
+        def replace(self, pattern, repl, regex=False):
+            import re
+
+            return _FakeSeries([re.sub(pattern, repl, str(x)) for x in self._data])
+
+    def __len__(self):
+        return len(self._data)
+
+    def __iter__(self):
+        return iter(self._data)
+
+    def isin(self, values):
+        s = set(values)
+        return _FakeBoolSeries([x in s for x in self._data])
+
+    def to_numpy(self):
+        return _FakeArray(self._data)
+
+    def value_counts(self):
+        counts: dict = {}
+        for x in self._data:
+            counts[x] = counts.get(x, 0) + 1
+        return types.SimpleNamespace(to_dict=lambda: counts)
+
+
+class _FakeBoolSeries:
+    def __init__(self, data):
+        self._data = [bool(x) for x in data]
+
+    def __invert__(self):
+        return _FakeBoolSeries([not x for x in self._data])
+
+    def to_numpy(self):
+        return _FakeMask(self._data)
+
+
+class _FakeMask:
+    def __init__(self, data):
+        self._data = list(data)
+
+    def sum(self):
+        return sum(1 for x in self._data if x)
+
+
+class _FakeArray:
+    def __init__(self, data):
+        self._data = list(data)
+
+    def __len__(self):
+        return len(self._data)
+
+    def __iter__(self):
+        return iter(self._data)
+
+    def __getitem__(self, key):
+        if isinstance(key, _FakeMask):
+            return _FakeArray([v for v, keep in zip(self._data, key._data) if keep])
+        if isinstance(key, tuple) and len(key) == 2:
+            rows, col = key
+            if rows == slice(None):
+                return [r[col] for r in self._data]
+        return self._data[key]
+
+
+class _FakeMatrix:
+    def __init__(self, rows):
+        self._rows = list(rows)
+        self.shape = (len(self._rows), len(self._rows[0]) if self._rows else 0)
+
+    def __iter__(self):
+        return iter(self._rows)
+
+
+class _FakeDataFrame:
+    def __init__(self, rows):
+        self._rows = list(rows)
+
+    def __len__(self):
+        return len(self._rows)
+
+    def __getitem__(self, key):
+        return _FakeSeries([r[key] for r in self._rows])
+
+
+class _FakeVectorizer:
+    """Minimal stand-in that records fit/transform calls."""
+
+    def __init__(self, *, fail_on_fit=False, **kwargs):
+        self.kwargs = kwargs
+        self.fail_on_fit = fail_on_fit
+        self.fit_calls: list[list[str]] = []
+        self.transform_calls: list[list[str]] = []
+        self.fitted = False
+
+    def fit_transform(self, queries):
+        qs = list(queries)
+        self.fit_calls.append(qs)
+        if self.fail_on_fit:
+            raise ValueError("empty vocabulary")
+        self.fitted = True
+        return _FakeMatrix([[1.0 if "'" in q else 0.0, float(len(q))] for q in qs])
+
+    def transform(self, queries):
+        qs = list(queries)
+        self.transform_calls.append(qs)
+        return _FakeMatrix([[1.0 if "'" in q else 0.0, float(len(q))] for q in qs])
+
+
+class _StrictNoFitVectorizer(_FakeVectorizer):
+    def fit(self, *args, **kwargs):
+        raise AssertionError("fit() must NEVER be called in --evaluate-only mode!")
+
+    def fit_transform(self, *args, **kwargs):
+        raise AssertionError("fit_transform() must NEVER be called in --evaluate-only mode!")
+
+
+class _FakeClassifier:
+    classes_ = [0, 1]
+
+    def __init__(self, **params):
+        self.params = params
+        self.fit_calls = 0
+
+    def fit(self, X, y):
+        self.fit_calls += 1
+        return self
+
+    def get_params(self):
+        return dict(self.params)
+
+    def predict(self, X):
+        return _FakeArray([1 if row[0] > 0 else 0 for row in X])
+
+    def predict_proba(self, X):
+        return _FakeArray([[0.1, 0.9] if row[0] > 0 else [0.9, 0.1] for row in X])
+
+
+class _StrictNoFitClassifier(_FakeClassifier):
+    def fit(self, *args, **kwargs):
+        raise AssertionError("model.fit() must NEVER be called in --evaluate-only mode!")
+
+
+class _FakeSplitter:
+    def __init__(self, n_splits=5, shuffle=True, random_state=None):
+        self.n_splits = n_splits
+        self.shuffle = shuffle
+        self.random_state = random_state
+
+    def split(self, queries, labels, groups):
+        n = len(queries)
+        for fold in range(self.n_splits):
+            test = [i for i in range(n) if i % self.n_splits == fold]
+            train = [i for i in range(n) if i % self.n_splits != fold]
+            yield train, test
+
+
+def _fake_confusion_matrix(y_true, y_pred, labels=(0, 1)):
+    yt = list(y_true)
+    yp = list(y_pred)
+    tn = sum(1 for a, b in zip(yt, yp) if a == 0 and b == 0)
+    fp = sum(1 for a, b in zip(yt, yp) if a == 0 and b == 1)
+    fn = sum(1 for a, b in zip(yt, yp) if a == 1 and b == 0)
+    tp = sum(1 for a, b in zip(yt, yp) if a == 1 and b == 1)
+    return types.SimpleNamespace(ravel=lambda: (tn, fp, fn, tp))
+
+
+def _fake_accuracy(y_true, y_pred):
+    yt, yp = list(y_true), list(y_pred)
+    return sum(1 for a, b in zip(yt, yp) if a == b) / len(yt) if yt else 0.0
+
+
+def _fake_precision(y_true, y_pred, zero_division=0):
+    yt, yp = list(y_true), list(y_pred)
+    tp = sum(1 for a, b in zip(yt, yp) if a == 1 and b == 1)
+    fp = sum(1 for a, b in zip(yt, yp) if a == 0 and b == 1)
+    return tp / (tp + fp) if (tp + fp) else float(zero_division)
+
+
+def _fake_recall(y_true, y_pred, zero_division=0):
+    yt, yp = list(y_true), list(y_pred)
+    tp = sum(1 for a, b in zip(yt, yp) if a == 1 and b == 1)
+    fn = sum(1 for a, b in zip(yt, yp) if a == 1 and b == 0)
+    return tp / (tp + fn) if (tp + fn) else float(zero_division)
+
+
+def _fake_f1(y_true, y_pred, zero_division=0):
+    p = _fake_precision(y_true, y_pred, zero_division=zero_division)
+    r = _fake_recall(y_true, y_pred, zero_division=zero_division)
+    return (2 * p * r / (p + r)) if (p + r) else float(zero_division)
+
+
+def _fake_load_csv(path, encoding="utf-8", encoding_errors="replace"):
+    rows = []
+    with open(path, encoding=encoding, errors=encoding_errors, newline="") as f:
+        for row in csv.DictReader(f):
+            rows.append({"Query": row["Query"], "Label": int(row["Label"])})
+    return _FakeDataFrame(rows)
+
+
+def _install_fake_deps():
+    """Install lightweight stubs only if real scientific packages are missing."""
+    try:
+        import sklearn  # noqa: F401
+        import pandas  # noqa: F401
+        import joblib  # noqa: F401
+        return False
+    except ImportError:
+        pass
+
+    pd = types.ModuleType("pandas")
+    pd.read_csv = _fake_load_csv
+    pd.to_numeric = lambda s, errors="coerce": s
+    pd.DataFrame = _FakeDataFrame
+
+    sk = types.ModuleType("sklearn")
+    sk.__version__ = "1.8.0-stub"
+
+    sk_fe = types.ModuleType("sklearn.feature_extraction")
+    sk_fet = types.ModuleType("sklearn.feature_extraction.text")
+
+    class _BaseVec:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+    sk_fet.CountVectorizer = _BaseVec
+    sk_fet.TfidfVectorizer = _BaseVec
+
+    sk_fs = types.ModuleType("sklearn.feature_selection")
+    sk_fs.VarianceThreshold = lambda threshold=0.0: ("variance", threshold)
+
+    sk_pipe = types.ModuleType("sklearn.pipeline")
+    sk_pipe.FeatureUnion = lambda transformers, transformer_weights=None: (
+        "union",
+        transformers,
+        transformer_weights,
+    )
+    sk_pipe.Pipeline = lambda steps: ("pipeline", steps)
+
+    sk_lm = types.ModuleType("sklearn.linear_model")
+    sk_lm.LogisticRegression = _FakeClassifier
+
+    sk_metrics = types.ModuleType("sklearn.metrics")
+    sk_metrics.accuracy_score = _fake_accuracy
+    sk_metrics.precision_score = _fake_precision
+    sk_metrics.recall_score = _fake_recall
+    sk_metrics.f1_score = _fake_f1
+    sk_metrics.confusion_matrix = _fake_confusion_matrix
+    sk_metrics.roc_auc_score = lambda yt, ys: 0.95
+    sk_metrics.average_precision_score = lambda yt, ys: 0.94
+
+    sk_ms = types.ModuleType("sklearn.model_selection")
+    sk_ms.StratifiedGroupKFold = _FakeSplitter
+
+    joblib_mod = types.ModuleType("joblib")
+    _store: dict[str, object] = {}
+
+    def _dump(obj, path):
+        Path(path).write_text(f"STUB:{type(obj).__name__}", encoding="utf-8")
+        _store[str(path)] = obj
+
+    def _load(path):
+        return _store[str(path)]
+
+    joblib_mod.dump = _dump
+    joblib_mod.load = _load
+
+    for name, mod in {
+        "pandas": pd,
+        "sklearn": sk,
+        "sklearn.feature_extraction": sk_fe,
+        "sklearn.feature_extraction.text": sk_fet,
+        "sklearn.feature_selection": sk_fs,
+        "sklearn.pipeline": sk_pipe,
+        "sklearn.linear_model": sk_lm,
+        "sklearn.metrics": sk_metrics,
+        "sklearn.model_selection": sk_ms,
+        "joblib": joblib_mod,
+    }.items():
+        sys.modules[name] = mod
+    return True
+
+
+_USING_STUBS = _install_fake_deps()
+tm = importlib.import_module("ml.train_model")
+prep = importlib.import_module("ml.preprocess")
+
+
+def _write_csv(path: Path, rows: list[tuple[str, int]]) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["Query", "Label"])
+        writer.writerows(rows)
+    return path
+
+
+class TrainCliTest(unittest.TestCase):
+    def test_example_config_is_valid_and_expands_cartesian_product(self):
+        cfg_path = ROOT / "ml" / "results" / "config.json.example"
+        cfg = tm.load_and_validate_quick_test_config(cfg_path)
+        trials = tm.expand_quick_test_trials(cfg)
+        # 3 C * 2 solver * 1 max_iter * 2 class_weight = 12
+        self.assertEqual(len(trials), 12)
+        self.assertEqual(cfg["classifier"]["algorithm"], "logistic_regression")
+        self.assertEqual(cfg["evaluation"]["primary_metric"], "f1")
+
+    def test_arg_conflicts_rejected(self):
+        parser = tm.build_parser()
+        invalid_invocations = [
+            ["--evaluate-only", "--train-dataset", "a.csv"],
+            ["--evaluate-only", "--config", "c.json"],
+            ["--quick-test", "--train-dataset", "a.csv"],
+            ["--quick-test", "--eval-dataset", "b.csv"],
+            ["--quick-test", "--eval-output", "out.json"],
+            ["--holdout-only", "--eval-dataset", "b.csv"],
+            ["--holdout-only", "--eval-output", "out.json"],
+            ["--holdout-only", "--config", "c.json"],
+            ["--eval-output", "out.json"],
+            ["--config", "c.json"],
+            ["--evaluate-only", "--quick-test"],
+            ["--holdout-only", "--evaluate-only"],
+        ]
+        for argv in invalid_invocations:
+            with self.subTest(argv=argv):
+                with self.assertRaises(SystemExit):
+                    args = parser.parse_args(argv)
+                    tm.validate_args(parser, args)
+
+    def test_config_validation_catches_invalid_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_cases = {
+                "bad_json": "{not valid json",
+                "unknown_root": json.dumps({"unknown": 1}),
+                "bad_algo": json.dumps({"classifier": {"algorithm": "xgboost"}}),
+                "bad_fold": json.dumps({"split": {"n_splits": 5, "fold": 5}}),
+                "bad_primary": json.dumps({"evaluation": {"metrics": ["f1"], "primary_metric": "roc_auc"}}),
+                "empty_list": json.dumps({"classifier": {"params": {"C": []}}}),
+                "bad_ngram": json.dumps({"features": {"word": {"ngram_range": [3, 1]}}}),
+                "bad_analyzer": json.dumps({"features": {"char": {"analyzer": "word"}}}),
+            }
+            for name, content in bad_cases.items():
+                p = Path(tmp) / f"{name}.json"
+                p.write_text(content, encoding="utf-8")
+                with self.subTest(case=name):
+                    with self.assertRaises(ValueError):
+                        tm.load_and_validate_quick_test_config(p)
+
+    def test_validate_trial_rejects_incompatible_combos(self):
+        base = tm.expand_quick_test_trials(tm.build_default_quick_test_config())[0]
+
+        both_off = json.loads(json.dumps(base))
+        both_off["word"]["enabled"] = False
+        both_off["char"]["enabled"] = False
+        self.assertIsNotNone(tm.validate_trial(both_off))
+
+        bad_solver = json.loads(json.dumps(base))
+        bad_solver["classifier_params"]["solver"] = "liblinear"
+        bad_solver["classifier_params"]["penalty"] = "elasticnet"
+        self.assertIsNotNone(tm.validate_trial(bad_solver))
+
+        bad_df = json.loads(json.dumps(base))
+        bad_df["word"]["min_df"] = 0.8
+        bad_df["word"]["max_df"] = 0.2
+        self.assertIsNotNone(tm.validate_trial(bad_df))
+
+    def test_build_vectorizer_modes(self):
+        default_pipe = prep.build_vectorizer()
+        self.assertIn("word", tm.describe_vectorizer())
+        self.assertIn("char_wb", tm.describe_vectorizer())
+        self.assertIn("VarianceThreshold", tm.describe_vectorizer())
+        if _USING_STUBS:
+            steps = default_pipe[1]
+            self.assertEqual([s[0] for s in steps], ["features", "variance"])
+            union_transformers = steps[0][1][1]
+            self.assertEqual([t[0] for t in union_transformers], ["word", "char"])
+
+            word_only = prep.build_vectorizer(
+                char_config={"enabled": False},
+                feature_selection_config={"enabled": False},
+            )
+            self.assertEqual([s[0] for s in word_only[1]], ["features"])
+            self.assertEqual([t[0] for t in word_only[1][0][1][1]], ["word"])
+
+            with self.assertRaises(ValueError):
+                prep.build_vectorizer(
+                    word_config={"enabled": False},
+                    char_config={"enabled": False},
+                )
+
+    def test_evaluate_only_never_fits_and_preserves_artifacts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            artifacts = root / "artifacts"
+            results = root / "results"
+            artifacts.mkdir()
+            results.mkdir()
+
+            train_csv = _write_csv(root / "train.csv", [("normal one", 0), ("' OR 1=1", 1)] * 5)
+            eval_csv = _write_csv(
+                root / "eval.csv",
+                [("normal one", 0), ("new benign query", 0), ("' OR 2=2", 1), ("' UNION SELECT", 1)],
+            )
+            model_path = artifacts / "ML_model.pkl"
+            vec_path = artifacts / "vectorizer.joblib"
+            metrics_path = artifacts / "metrics.json"
+            base_metrics = {
+                "generated_at": "2026-01-01T00:00:00Z",
+                "sklearn_version": "1.8.0",
+                "model": "LogisticRegression",
+                "model_params": tm.CLASSIFIER_PARAMS,
+                "features": {"n_features": 2, "vectorizer": "default"},
+                "datasets": {"train": {"file": "train.csv", "path": str(train_csv), "rows": 10}},
+                "experiment_1": {"accuracy": 99.0, "precision": 99.0, "recall": 99.0, "f1": 99.0},
+                "experiment_2_full": {"accuracy": 90.0},
+                "experiment_2_unseen": {"accuracy": 88.0},
+                "headline": {"accuracy": 88.0, "precision": 88.0, "recall": 88.0, "f1": 88.0},
+            }
+            metrics_path.write_text(json.dumps(base_metrics), encoding="utf-8")
+
+            strict_model = _StrictNoFitClassifier()
+            strict_vec = _StrictNoFitVectorizer()
+            model_path.write_text("orig-model", encoding="utf-8")
+            vec_path.write_text("orig-vec", encoding="utf-8")
+            orig_metrics_text = metrics_path.read_text(encoding="utf-8")
+
+            with mock.patch.object(tm, "MODEL_PATH", model_path), \
+                 mock.patch.object(tm, "VECTORIZER_PATH", vec_path), \
+                 mock.patch.object(tm, "METRICS_PATH", metrics_path), \
+                 mock.patch.object(tm, "RESULTS_DIR", results), \
+                 mock.patch.object(tm, "TRAIN_DATASET", train_csv), \
+                 mock.patch.object(tm, "load_dataset", side_effect=_fake_load_csv), \
+                 mock.patch.object(tm.joblib, "load", side_effect=[strict_model, strict_vec]):
+                tm.run_evaluate_only(eval_csv)
+
+            # Original artifacts untouched
+            self.assertEqual(model_path.read_text(encoding="utf-8"), "orig-model")
+            self.assertEqual(vec_path.read_text(encoding="utf-8"), "orig-vec")
+            self.assertEqual(metrics_path.read_text(encoding="utf-8"), orig_metrics_text)
+
+            test_dirs = list(results.glob("test*"))
+            self.assertEqual(len(test_dirs), 1)
+            out_metrics = json.loads((test_dirs[0] / "metrics.json").read_text(encoding="utf-8"))
+            self.assertEqual(out_metrics["experiment_1"]["accuracy"], 99.0)
+            self.assertEqual(out_metrics["experiment_2_full"]["samples"], 4)
+            self.assertEqual(out_metrics["experiment_2_unseen"]["samples"], 3)
+            self.assertEqual(out_metrics["datasets"]["eval"]["path"], str(eval_csv))
+
+            # Explicit --eval-output + missing reference training CSV -> unavailable unseen (no fake values)
+            custom_out = root / "custom" / "nested" / "eval.json"
+            base_missing_train = dict(base_metrics)
+            base_missing_train["datasets"] = {"train": {"file": "missing_train.csv", "rows": 10}}
+            metrics_path.write_text(json.dumps(base_missing_train), encoding="utf-8")
+            with mock.patch.object(tm, "MODEL_PATH", model_path), \
+                 mock.patch.object(tm, "VECTORIZER_PATH", vec_path), \
+                 mock.patch.object(tm, "METRICS_PATH", metrics_path), \
+                 mock.patch.object(tm, "DATA_DIR", root / "empty_data"), \
+                 mock.patch.object(tm, "TRAIN_DATASET", root / "empty_data" / "missing.csv"), \
+                 mock.patch.object(tm, "load_dataset", side_effect=_fake_load_csv), \
+                 mock.patch.object(tm.joblib, "load", side_effect=[strict_model, strict_vec]):
+                tm.run_evaluate_only(eval_csv, eval_output=custom_out)
+
+            out2 = json.loads(custom_out.read_text(encoding="utf-8"))
+            self.assertEqual(out2["experiment_2_unseen"]["status"], "unavailable")
+            self.assertEqual(out2["headline"]["accuracy"], out2["experiment_2_full"]["accuracy"])
+
+    def test_custom_train_writes_to_timestamped_results_dir_not_artifacts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            artifacts = root / "artifacts"
+            results = root / "results"
+            artifacts.mkdir()
+            results.mkdir()
+            train_csv = _write_csv(
+                root / "my_train.csv",
+                [(f"normal {i}", 0) for i in range(6)] + [(f"' OR {i}={i}", 1) for i in range(6)],
+            )
+            eval_csv = _write_csv(
+                root / "my_eval.csv",
+                [("normal 0", 0), ("brand new normal", 0), ("' OR 9=9", 1)],
+            )
+            model_path = artifacts / "ML_model.pkl"
+            vec_path = artifacts / "vectorizer.joblib"
+            metrics_path = artifacts / "metrics.json"
+            model_path.write_text("KEEP-MODEL", encoding="utf-8")
+            vec_path.write_text("KEEP-VEC", encoding="utf-8")
+            metrics_path.write_text("KEEP-METRICS", encoding="utf-8")
+
+            with mock.patch.object(tm, "MODEL_PATH", model_path), \
+                 mock.patch.object(tm, "VECTORIZER_PATH", vec_path), \
+                 mock.patch.object(tm, "METRICS_PATH", metrics_path), \
+                 mock.patch.object(tm, "RESULTS_DIR", results), \
+                 mock.patch.object(tm, "load_dataset", side_effect=_fake_load_csv), \
+                 mock.patch.object(tm, "build_vectorizer", side_effect=lambda **kw: _FakeVectorizer(**kw)):
+                tm.run_training(train_csv, eval_csv, custom_train=True)
+
+            # Main artifacts remain untouched
+            self.assertEqual(model_path.read_text(encoding="utf-8"), "KEEP-MODEL")
+            self.assertEqual(vec_path.read_text(encoding="utf-8"), "KEEP-VEC")
+            self.assertEqual(metrics_path.read_text(encoding="utf-8"), "KEEP-METRICS")
+
+            train_dirs = list(results.glob("train*"))
+            self.assertEqual(len(train_dirs), 1)
+            d = train_dirs[0]
+            self.assertTrue((d / "ML_model.pkl").is_file())
+            self.assertTrue((d / "vectorizer.joblib").is_file())
+            m = json.loads((d / "metrics.json").read_text(encoding="utf-8"))
+            self.assertEqual(m["datasets"]["train"]["path"], str(train_csv))
+            self.assertEqual(m["datasets"]["eval"]["path"], str(eval_csv))
+            self.assertEqual(m["headline"]["f1"], m["experiment_2_unseen"]["f1"])
+
+    def test_quick_test_single_fold_resilience_and_no_artifacts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            results = root / "results"
+            results.mkdir()
+            train_csv = _write_csv(
+                root / "qt_train.csv",
+                [(f"normal {i}", 0) for i in range(10)] + [(f"' OR {i}={i}", 1) for i in range(10)],
+            )
+            cfg_path = root / "exp.json"
+            cfg_path.write_text(
+                json.dumps(
+                    {
+                        "dataset": {"train_path": str(train_csv)},
+                        "split": {"n_splits": 5, "fold": 1, "shuffle": True, "random_state": 42},
+                        "classifier": {
+                            "params": {
+                                "C": [1.0, 4.0],
+                                "solver": ["liblinear"],
+                                "penalty": ["l2", "elasticnet"],
+                            }
+                        },
+                        "features": {"word": {"enabled": [True]}},
+                        "evaluation": {
+                            "metrics": ["accuracy", "precision", "recall", "f1", "roc_auc", "pr_auc"],
+                            "primary_metric": "f1",
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            created_vecs: list[_FakeVectorizer] = []
+
+            def _make_vec(**kwargs):
+                v = _FakeVectorizer(**kwargs)
+                created_vecs.append(v)
+                return v
+
+            with mock.patch.object(tm, "RESULTS_DIR", results), \
+                 mock.patch.object(tm, "load_dataset", side_effect=_fake_load_csv), \
+                 mock.patch.object(tm, "build_vectorizer", side_effect=_make_vec):
+                tm.run_quick_test(cfg_path)
+
+            qt_dirs = list(results.glob("qt*"))
+            self.assertEqual(len(qt_dirs), 1)
+            qdir = qt_dirs[0]
+            self.assertTrue((qdir / "config.json").is_file())
+            self.assertTrue((qdir / "results.csv").is_file())
+            self.assertTrue((qdir / "metrics.json").is_file())
+            # No experimental model/vectorizer files saved
+            self.assertEqual(list(qdir.glob("*.pkl")), [])
+            self.assertEqual(list(qdir.glob("*.joblib")), [])
+
+            summary = json.loads((qdir / "metrics.json").read_text(encoding="utf-8"))
+            self.assertEqual(summary["summary"]["total_trials"], 4)
+            self.assertEqual(summary["summary"]["succeeded"], 2)
+            self.assertEqual(summary["summary"]["failed"], 2)
+            self.assertEqual(summary["split"]["fold"], 1)
+            self.assertIsNotNone(summary["best_trial"])
+
+            # Verify vectorizer fitted only once per valid trial on fold train subset (16 rows, not 20)
+            self.assertEqual(len(created_vecs), 2)
+            for v in created_vecs:
+                self.assertEqual(len(v.fit_calls), 1)
+                self.assertEqual(len(v.fit_calls[0]), 16)
+                self.assertEqual(len(v.transform_calls[0]), 4)
+
+            with (qdir / "results.csv").open(encoding="utf-8") as f:
+                csv_rows = list(csv.DictReader(f))
+            self.assertEqual(len(csv_rows), 4)
+            statuses = [r["status"] for r in csv_rows]
+            self.assertEqual(statuses.count("ok"), 2)
+            self.assertEqual(statuses.count("invalid"), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
