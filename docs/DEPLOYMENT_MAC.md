@@ -82,9 +82,7 @@ curl http://127.0.0.1:5000/api/health
 # {"status":"ok","version":"1.0.0","model_loaded":true}
 ```
 
-> If the repository ships a convenience launcher (`./run.sh`), it simply activates
-> the venv and runs `python backend/app.py`; either approach is equivalent. The
-> canonical command is `python backend/app.py`.
+The canonical command to start the backend is `python backend/app.py`.
 
 The API host and port come from `.env` (defaults `127.0.0.1:5000`). If you
 change the API port, update `BACKEND_PORT` in `frontend/vite.config.ts` to match.

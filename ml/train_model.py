@@ -10,10 +10,6 @@ Modes:
       - With --train-dataset: writes artifacts to ml/results/trainYYYYMMDD_HHMMSS/
         without overwriting ml/artifacts/.
 
-  Holdout only:
-    python ml/train_model.py --holdout-only [--train-dataset PATH]
-      - Evaluates Experiment 1 (grouped holdout) without writing artifacts.
-
   Quick test (single-fold grid search):
     python ml/train_model.py --quick-test [--config PATH]
       - Runs Cartesian product of configured parameters on one grouped fold.
@@ -308,21 +304,20 @@ def _headline_from_scores(exp2_unseen: dict[str, Any], exp2_full: dict[str, Any]
 
 
 # ---------------------------------------------------------------------------
-# Mode 1: Default training / Holdout-only / Custom --train-dataset
+# Mode 1: Default training / Custom --train-dataset
 # ---------------------------------------------------------------------------
 def run_training(
     train_path: Path,
     eval_path: Path,
     *,
-    holdout_only: bool = False,
     custom_train: bool = False,
 ) -> None:
     if not train_path.is_file():
         raise FileNotFoundError(f"Training CSV not found: {train_path}")
-    if not holdout_only and not eval_path.is_file():
+    if not eval_path.is_file():
         raise FileNotFoundError(
             f"Evaluation CSV not found: {eval_path}. "
-            "Supply it with --eval-dataset or use --holdout-only to evaluate the training data."
+            "Supply it with --eval-dataset or use --quick-test to run a single-fold evaluation."
         )
 
     t0 = time.time()
@@ -331,8 +326,6 @@ def run_training(
     print(f"  train (exp1): {len(train_df):,} rows  {train_df['Label'].value_counts().to_dict()}")
     exp1 = evaluate_holdout(train_df)
     _print_block("Experiment 1: within-distribution (grouped holdout)", exp1)
-    if holdout_only:
-        return
 
     eval_df = load_dataset(eval_path)
     print(f"  eval  (exp2): {len(eval_df):,} rows  {eval_df['Label'].value_counts().to_dict()}")
@@ -427,15 +420,9 @@ def _locate_reference_train_dataset(base_metrics: dict[str, Any] | None) -> Path
     if base_metrics:
         train_info = (base_metrics.get("datasets") or {}).get("train") or {}
         if train_info.get("path"):
-            p = _resolve_path(train_info["path"])
-            if p.is_file():
-                return p
-            return p
+            return _resolve_path(train_info["path"])
         if train_info.get("file"):
-            candidate = DATA_DIR / train_info["file"]
-            if candidate.is_file():
-                return candidate
-            return candidate
+            return DATA_DIR / train_info["file"]
     if TRAIN_DATASET.is_file():
         return TRAIN_DATASET
     return None
@@ -523,12 +510,8 @@ def run_evaluate_only(eval_path: Path, eval_output: Path | None = None) -> None:
 # ---------------------------------------------------------------------------
 # Mode 3: Quick Test (config-driven, single grouped fold, no artifact writes)
 # ---------------------------------------------------------------------------
-def _as_list(value: Any, *, allow_tuple: bool = False) -> list[Any]:
-    if isinstance(value, list):
-        return value
-    if allow_tuple and isinstance(value, tuple):
-        return list(value)
-    return [value]
+def _as_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else [value]
 
 
 def _check_unknown_keys(mapping: dict[str, Any], allowed: set[str], prefix: str) -> None:
@@ -1097,11 +1080,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument(
-        "--holdout-only",
-        action="store_true",
-        help="Evaluate grouped holdout (Experiment 1) without writing artifacts.",
-    )
-    modes.add_argument(
         "--quick-test",
         action="store_true",
         help="Run a single-fold parameter grid search and save outputs under ml/results/qt*/.",
@@ -1115,7 +1093,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--train-dataset",
         type=Path,
-        help="Path to a custom training CSV. Saves artifacts under ml/results/train*/ (unless --holdout-only).",
+        help="Path to a custom training CSV. Saves artifacts under ml/results/train*/.",
     )
     parser.add_argument(
         "--eval-dataset",
@@ -1136,15 +1114,6 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
-    if args.holdout_only:
-        if args.eval_dataset is not None:
-            parser.error("--eval-dataset cannot be used with --holdout-only.")
-        if args.eval_output is not None:
-            parser.error("--eval-output can only be used with --evaluate-only.")
-        if args.config is not None:
-            parser.error("--config can only be used with --quick-test.")
-        return
-
     if args.evaluate_only:
         if args.train_dataset is not None:
             parser.error("--train-dataset cannot be used with --evaluate-only.")
@@ -1189,7 +1158,6 @@ def main(argv: list[str] | None = None) -> None:
         run_training(
             train_path,
             eval_path,
-            holdout_only=args.holdout_only,
             custom_train=custom_train,
         )
     except (FileNotFoundError, ValueError) as exc:

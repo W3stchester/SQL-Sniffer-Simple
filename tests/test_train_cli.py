@@ -359,13 +359,9 @@ class TrainCliTest(unittest.TestCase):
             ["--quick-test", "--train-dataset", "a.csv"],
             ["--quick-test", "--eval-dataset", "b.csv"],
             ["--quick-test", "--eval-output", "out.json"],
-            ["--holdout-only", "--eval-dataset", "b.csv"],
-            ["--holdout-only", "--eval-output", "out.json"],
-            ["--holdout-only", "--config", "c.json"],
             ["--eval-output", "out.json"],
             ["--config", "c.json"],
             ["--evaluate-only", "--quick-test"],
-            ["--holdout-only", "--evaluate-only"],
         ]
         for argv in invalid_invocations:
             with self.subTest(argv=argv):

@@ -60,11 +60,6 @@ def _attack_scores(queries: list[str]):
     return model.predict_proba(vectorizer.transform(queries))[:, positive_column]
 
 
-def predict_labels(queries: list[str]) -> list[int]:
-    """Apply the live detector's decision rule to a batch of queries."""
-    return (_attack_scores(queries) >= THRESHOLD).astype(int).tolist() if queries else []
-
-
 def detect(query: str) -> dict:
     """Classify a single query/payload.
 

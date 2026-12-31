@@ -80,19 +80,33 @@ python backend/simulate_traffic.py 60 0.35     # 60 requests, ~35% malicious
 python backend/simulate_traffic.py loop        # continuous stream
 ```
 
-### 4. Backend launcher (macOS / Linux)
+### 4. Training, quick test & evaluation CLI
 
 ```bash
-./run.sh
+source .venv/bin/activate
+
+# Default training + both evaluations (writes to ml/artifacts/)
+python ml/train_model.py
+python ml/train_model.py --eval-dataset "path/to/eval.csv"
+
+# Custom training dataset (writes to ml/results/trainYYYYMMDD_HHMMSS/)
+python ml/train_model.py --train-dataset "path/to/train.csv"
+
+# Single-fold parameter grid search (writes to ml/results/qtYYYYMMDD_HHMMSS/)
+python ml/train_model.py --quick-test
+python ml/train_model.py --quick-test --config ml/results/config.json.example
+
+# Evaluate saved artifacts without retraining (writes to ml/results/testYYYYMMDD_HHMMSS/)
+python ml/train_model.py --evaluate-only --eval-dataset "path/to/new_dataset.csv"
+python ml/train_model.py --evaluate-only --eval-dataset "path/to/new_dataset.csv" --eval-output "path/to/metrics.json"
 ```
 
-Start the dashboard separately as shown in step 2.
-
-### 5. Smoke test
+### 5. Tests
 
 ```bash
 source .venv/bin/activate
 python tests/smoke_test.py
+python -m unittest discover tests
 ```
 
 ---
@@ -121,16 +135,18 @@ sql-sniffer/
 │   ├── simulate_traffic.py # Demo traffic generator
 │   └── requirements.txt    # Pinned Python dependencies
 ├── ml/
-│   ├── preprocess.py       # Dataset loader + feature vectorizer
-│   ├── train_model.py      # Model training & evaluation
-│   └── artifacts/          # ML_model.pkl, vectorizer.joblib, metrics.json
+│   ├── preprocess.py       # Dataset loader + configurable feature pipeline
+│   ├── train_model.py      # Training, --quick-test, and --evaluate-only CLI
+│   ├── artifacts/          # ML_model.pkl, vectorizer.joblib, metrics.json
+│   └── results/            # config.json.example + timestamped CLI outputs
 ├── frontend/               # React + Vite + TypeScript dashboard
 ├── data/                   # Training dataset (Modified_SQL_Dataset.csv)
 ├── tests/
-│   └── smoke_test.py       # Detection, DB, and optional live API smoke test
+│   ├── smoke_test.py       # Detection, DB, and optional live API smoke test
+│   ├── test_monitor.py     # Log monitor accounting tests
+│   └── test_train_cli.py   # Training/CLI mode & config validation tests
 ├── docs/                   # Project documentation
 ├── config.py               # Central configuration (.env driven)
-├── setup.sh / run.sh       # One-time setup & startup scripts
 └── .env.example            # HOST and PORT template
 ```
 

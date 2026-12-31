@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Activity,
   BrainCircuit,
@@ -22,18 +22,66 @@ const NAV_LINKS = [
   { href: '#model', id: 'model', label: 'Model', icon: BrainCircuit },
 ]
 
-export default function Navbar({
-  health,
-  healthError,
-  onReset,
-}: {
-  health: HealthResponse | null
-  healthError: string | null
-  onReset: () => Promise<void>
-}) {
-  const online = !!health && health.status === 'ok' && !healthError
+export function useNavState(scrollContainerId = 'app-scroll') {
   const [activeId, setActiveId] = useState('scanner')
   const [menuOpen, setMenuOpen] = useState(false)
+
+  useEffect(() => {
+    const container = document.getElementById(scrollContainerId)
+    if (!container) return
+
+    let rafId = 0
+    const updateActive = () => {
+      rafId = 0
+      const atBottom =
+        container.clientHeight + container.scrollTop >=
+        container.scrollHeight - 4
+      if (atBottom) {
+        setActiveId(NAV_LINKS[NAV_LINKS.length - 1].id)
+        return
+      }
+      const containerTop = container.getBoundingClientRect().top
+      const threshold = 96
+      let current = NAV_LINKS[0].id
+      for (const { id } of NAV_LINKS) {
+        const el = document.getElementById(id)
+        if (el && el.getBoundingClientRect().top - containerTop <= threshold) {
+          current = id
+        }
+      }
+      setActiveId(current)
+    }
+
+    const onScroll = () => {
+      if (!rafId) rafId = window.requestAnimationFrame(updateActive)
+    }
+
+    updateActive()
+    container.addEventListener('scroll', onScroll, { passive: true })
+    window.addEventListener('resize', onScroll, { passive: true })
+    return () => {
+      container.removeEventListener('scroll', onScroll)
+      window.removeEventListener('resize', onScroll)
+      if (rafId) window.cancelAnimationFrame(rafId)
+    }
+  }, [scrollContainerId])
+
+  return { activeId, setActiveId, menuOpen, setMenuOpen }
+}
+
+export function Topbar({
+  activeId,
+  setActiveId,
+  menuOpen,
+  setMenuOpen,
+  onReset,
+}: {
+  activeId: string
+  setActiveId: (id: string) => void
+  menuOpen: boolean
+  setMenuOpen: (open: boolean | ((prev: boolean) => boolean)) => void
+  onReset: () => Promise<void>
+}) {
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [resetError, setResetError] = useState<string | null>(null)
@@ -56,8 +104,7 @@ export default function Navbar({
 
   return (
     <>
-      {/* Sticky 56px Topbar */}
-      <header className="sticky top-0 z-30 col-span-full flex h-14 items-center justify-between gap-6 border-b border-[rgba(148,163,184,0.13)] bg-[#0e121a]/90 px-5 backdrop-blur-md">
+      <header className="z-40 flex h-14 shrink-0 items-center justify-between gap-6 border-b border-[rgba(148,163,184,0.13)] bg-[#0e121a] px-5">
         <div className="flex min-w-0 items-center gap-3">
           <button
             type="button"
@@ -108,18 +155,52 @@ export default function Navbar({
         </button>
       </header>
 
-      {/* Mobile backdrop */}
+      <ConfirmModal
+        open={confirmOpen}
+        title="Clear all recorded detections?"
+        description="This resets every counter, chart, and the live feed back to zero and cannot be undone."
+        confirmLabel="Clear detections"
+        busy={busy}
+        error={resetError}
+        onConfirm={() => void handleConfirmReset()}
+        onCancel={() => {
+          setConfirmOpen(false)
+          setResetError(null)
+        }}
+      />
+    </>
+  )
+}
+
+export function Sidebar({
+  health,
+  healthError,
+  activeId,
+  setActiveId,
+  menuOpen,
+  setMenuOpen,
+}: {
+  health: HealthResponse | null
+  healthError: string | null
+  activeId: string
+  setActiveId: (id: string) => void
+  menuOpen: boolean
+  setMenuOpen: (open: boolean) => void
+}) {
+  const online = !!health && health.status === 'ok' && !healthError
+
+  return (
+    <>
       {menuOpen && (
         <div
-          className="fixed inset-0 z-20 bg-black/60 backdrop-blur-[2px] lg:hidden"
+          className="absolute inset-0 z-20 bg-black/60 backdrop-blur-[2px] lg:hidden"
           onClick={() => setMenuOpen(false)}
           aria-hidden="true"
         />
       )}
 
-      {/* 248px Enterprise Left Sidebar */}
       <aside
-        className={`fixed bottom-0 left-0 top-14 z-30 flex w-[248px] flex-col justify-between gap-3.5 border-r border-[rgba(148,163,184,0.13)] bg-[#0e121a] px-3 pb-3.5 pt-4 transition-transform duration-200 lg:sticky lg:top-14 lg:z-10 lg:h-[calc(100dvh-56px)] lg:translate-x-0 ${
+        className={`absolute inset-y-0 left-0 z-30 flex w-[248px] shrink-0 flex-col justify-between gap-3.5 border-r border-[rgba(148,163,184,0.13)] bg-[#0e121a] px-3 pb-3.5 pt-4 transition-transform duration-200 lg:static lg:translate-x-0 ${
           menuOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
@@ -140,7 +221,7 @@ export default function Navbar({
                   }}
                   className={`flex min-h-[38px] w-full items-center gap-2.5 whitespace-nowrap rounded-md px-2.5 text-left text-[13.5px] transition ${
                     active
-                      ? 'bg-[#171d29] font-semibold text-[#f1f5f9]'
+                      ? 'font-semibold text-[#f1f5f9]'
                       : 'font-medium text-[#8b95a7] hover:bg-[#141923] hover:text-[#cbd5e1]'
                   }`}
                 >
@@ -157,7 +238,6 @@ export default function Navbar({
           </nav>
         </div>
 
-        {/* Engine status card */}
         <div
           className="flex shrink-0 items-center gap-2.5 rounded-lg border border-[rgba(148,163,184,0.13)] bg-[#12161f] px-3 py-2.5 text-[#8b95a7]"
           title={
@@ -187,20 +267,6 @@ export default function Navbar({
           </div>
         </div>
       </aside>
-
-      <ConfirmModal
-        open={confirmOpen}
-        title="Clear all recorded detections?"
-        description="This resets every counter, chart, and the live feed back to zero and cannot be undone."
-        confirmLabel="Clear detections"
-        busy={busy}
-        error={resetError}
-        onConfirm={() => void handleConfirmReset()}
-        onCancel={() => {
-          setConfirmOpen(false)
-          setResetError(null)
-        }}
-      />
     </>
   )
 }

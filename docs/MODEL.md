@@ -290,8 +290,22 @@ This:
      count, dataset rows, the three experiments, and a `headline` block).
 
 `random_state=42` makes the Experiment 1 split reproducible.
-Use `--holdout-only` to run it without replacing deployment artifacts, or
-`--eval-dataset PATH` to supply a different evaluation CSV.
+
+Additional CLI modes:
+- `--train-dataset PATH` — trains on a custom CSV and saves `ML_model.pkl`,
+  `vectorizer.joblib`, and `metrics.json` to `ml/results/trainYYYYMMDD_HHMMSS/`
+  without overwriting `ml/artifacts/`.
+- `--eval-dataset PATH` — supplies a different evaluation CSV for Experiment 2
+  (in default, `--train-dataset`, or `--evaluate-only` mode).
+- `--quick-test [--config PATH]` — runs the Cartesian product of a JSON config
+  (see `ml/results/config.json.example`) on a single grouped fold without
+  touching `ml/artifacts/` or saving experimental models. Outputs `config.json`,
+  `results.csv`, and `metrics.json` to `ml/results/qtYYYYMMDD_HHMMSS/`.
+- `--evaluate-only [--eval-dataset PATH] [--eval-output PATH]` — loads saved
+  artifacts without calling `fit`/`fit_transform` and writes a compatible
+  `metrics.json` to `ml/results/testYYYYMMDD_HHMMSS/metrics.json` (or
+  `--eval-output`). Missing reference data is marked `status: "unavailable"`
+  rather than fabricating metrics.
 
 ### How the artifacts are consumed
 - **`backend/detection.py`** loads `ML_model.pkl` + `vectorizer.joblib`

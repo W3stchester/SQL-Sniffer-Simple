@@ -1,4 +1,4 @@
-import { Activity, Crosshair, Gauge, ScanLine } from 'lucide-react'
+import { Activity, Crosshair, ScanLine, ShieldCheck } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Area, AreaChart, ResponsiveContainer } from 'recharts'
 import type { StatsResponse } from '../types'
@@ -7,10 +7,9 @@ import { Card, Skeleton } from './ui'
 
 interface KpiProps {
   stats: StatsResponse | null
-  modelAccuracy: number | null
 }
 
-export default function KpiCards({ stats, modelAccuracy }: KpiProps) {
+export default function KpiCards({ stats }: KpiProps) {
   if (!stats) {
     return (
       <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
@@ -30,6 +29,7 @@ export default function KpiCards({ stats, modelAccuracy }: KpiProps) {
     n: t.normal,
     total: t.attacks + t.normal,
   }))
+  const normal24h = stats.timeseries.reduce((sum, t) => sum + t.normal, 0)
 
   return (
     <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
@@ -56,6 +56,17 @@ export default function KpiCards({ stats, modelAccuracy }: KpiProps) {
         gradId="spark-attacks"
       />
       <Kpi
+        icon={<ShieldCheck className="h-4 w-4 text-[#10b981]" />}
+        valueColor="text-[#6ee7b7]"
+        label="Normal Requests"
+        value={thousands(stats.totals.normal)}
+        sub={`${thousands(normal24h)} in last 24h`}
+        spark={spark}
+        sparkKey="n"
+        sparkColor="#10b981"
+        gradId="spark-normal"
+      />
+      <Kpi
         icon={<Activity className="h-4 w-4 text-[#f59e0b]" />}
         valueColor="text-[#fcd34d]"
         label="Attack Rate"
@@ -65,17 +76,6 @@ export default function KpiCards({ stats, modelAccuracy }: KpiProps) {
         sparkKey="a"
         sparkColor="#f59e0b"
         gradId="spark-rate"
-      />
-      <Kpi
-        icon={<Gauge className="h-4 w-4 text-[#10b981]" />}
-        valueColor="text-[#6ee7b7]"
-        label="Accuracy on Unseen Data"
-        value={`${(modelAccuracy ?? stats.model.accuracy).toFixed(2)}%`}
-        sub={`F1 ${stats.model.f1.toFixed(1)} · P ${stats.model.precision.toFixed(1)}`}
-        spark={spark}
-        sparkKey="n"
-        sparkColor="#10b981"
-        gradId="spark-accuracy"
       />
     </div>
   )
