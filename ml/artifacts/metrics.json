@@ -15,11 +15,11 @@
   },
   "datasets": {
     "train": {
-      "file": "Modified_SQL_Dataset.csv",
+      "file": "train.csv",
       "rows": 30918
     },
     "eval": {
-      "file": "clean_sql_dataset.csv",
+      "file": "eval-test.csv",
       "rows": 148324
     },
     "overlap_note": "unseen-only excludes queries matching training after lowercasing, whitespace, and operator-spacing normalization"

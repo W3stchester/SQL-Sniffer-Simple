@@ -1,6 +1,6 @@
 {
   "dataset": {
-    "train_path": "data/Modified_SQL_Dataset.csv" // non-empty CSV path string
+    "train_path": "data/train.csv" // non-empty CSV path string
   },
   "split": {
     "n_splits": 5, // integer >= 2 (e.g. 3, 5, 10)

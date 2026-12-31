@@ -32,8 +32,8 @@ VECTORIZER_PATH = ARTIFACTS_DIR / "vectorizer.joblib"
 METRICS_PATH = ARTIFACTS_DIR / "metrics.json"
 
 # ---- Datasets (Modified = experiment 1 / train ; clean = experiment 2 / eval) ----
-TRAIN_DATASET = DATA_DIR / "Modified_SQL_Dataset.csv"
-EVAL_DATASET = DATA_DIR / "clean_sql_dataset.csv"
+TRAIN_DATASET = DATA_DIR / "train.csv"
+EVAL_DATASET = DATA_DIR / "eval-test.csv"
 
 # ---- Database & logs ----
 DB_PATH = RUNTIME_DIR / "sql-sniffer.db"

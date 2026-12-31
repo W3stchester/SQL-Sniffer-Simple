@@ -335,11 +335,11 @@ def run_evaluate_only(eval_path: Path) -> None:
   },
   "datasets": {
     "train": {
-      "file": "Modified_SQL_Dataset.csv",
+      "file": "train.csv",
       "rows": 30918
     },
     "eval": {
-      "file": "clean_sql_dataset.csv",
+      "file": "eval-test.csv",
       "rows": 148324
     },
     "overlap_note": "unseen-only excludes queries that match training after lowercasing and normalizing whitespace"
@@ -884,8 +884,8 @@ VECTORIZER_PATH = ARTIFACTS_DIR / "vectorizer.joblib"
 METRICS_PATH = ARTIFACTS_DIR / "metrics.json"
 
 # ---- Datasets (Modified = experiment 1 / train ; clean = experiment 2 / eval) ----
-TRAIN_DATASET = DATA_DIR / "Modified_SQL_Dataset.csv"
-EVAL_DATASET = DATA_DIR / "clean_sql_dataset.csv"
+TRAIN_DATASET = DATA_DIR / "train.csv"
+EVAL_DATASET = DATA_DIR / "eval-test.csv"
 
 # ---- Database & logs ----
 DB_PATH = RUNTIME_DIR / "sql-sniffer.db"

@@ -140,7 +140,7 @@ sql-sniffer/
 │   ├── artifacts/          # ML_model.pkl, vectorizer.joblib, metrics.json
 │   └── results/            # config.json.example + timestamped CLI outputs
 ├── frontend/               # React + Vite + TypeScript dashboard
-├── data/                   # Training dataset (Modified_SQL_Dataset.csv)
+├── data/                   # Training dataset (train.csv)
 ├── tests/
 │   ├── smoke_test.py       # Detection, DB, and optional live API smoke test
 │   ├── test_monitor.py     # Log monitor accounting tests
