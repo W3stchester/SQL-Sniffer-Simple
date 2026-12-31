@@ -11,14 +11,14 @@ import ModelPerformance from './components/ModelPerformance'
 import Footer from './components/Footer'
 
 export default function App() {
-  // Live polling: stats + events every 4s. Health every 10s, model every 30s.
+  // Live polling: stats + events every 4s, health every 10s. Model loads once + on reset.
   const health = usePolling(getHealth, 10000)
   const stats = usePolling(getStats, 4000)
   const events = usePolling(
     useCallback((signal: AbortSignal) => getEvents(50, undefined, signal), []),
     4000,
   )
-  const model = usePolling(getModel, 30000)
+  const model = usePolling(getModel, 0)
   const { activeId, setActiveId, menuOpen, setMenuOpen } = useNavState('app-scroll')
 
   const [resetCount, setResetCount] = useState(0)

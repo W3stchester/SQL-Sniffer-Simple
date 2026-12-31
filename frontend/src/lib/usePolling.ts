@@ -43,13 +43,16 @@ export function usePolling<T>(
   useEffect(() => {
     const controller = new AbortController()
     void tick(controller.signal)
-    const id = window.setInterval(() => {
-      void tick(controller.signal)
-    }, intervalMs)
-    return () => {
-      controller.abort()
-      window.clearInterval(id)
+    if (intervalMs > 0) {
+      const id = window.setInterval(() => {
+        void tick(controller.signal)
+      }, intervalMs)
+      return () => {
+        controller.abort()
+        window.clearInterval(id)
+      }
     }
+    return () => controller.abort()
   }, [tick, intervalMs, nonce])
 
   return { data, error, ready, refresh }
