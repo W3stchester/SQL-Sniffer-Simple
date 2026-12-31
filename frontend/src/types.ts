@@ -2,7 +2,7 @@
 
 export interface HealthResponse {
   status: string
-  version: string
+  version?: string
   model_loaded: boolean
 }
 
@@ -51,6 +51,10 @@ export interface ModelResponse {
   experiment_2_unseen: ExperimentMetrics
   model: string
   features: { n_features: number; vectorizer?: string }
+  datasets?: {
+    train?: { file?: string; rows?: number }
+    eval?: { file?: string; rows?: number }
+  }
   sklearn_version?: string
 }
 

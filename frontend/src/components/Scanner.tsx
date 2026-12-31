@@ -7,8 +7,8 @@ import {
   Target,
 } from 'lucide-react'
 import { postScan } from '../lib/api'
-import type { ScanEvent } from '../types'
-import { absoluteTime, clamp } from '../lib/format'
+import type { ModelResponse, ScanEvent } from '../types'
+import { absoluteTime, clamp, thousands } from '../lib/format'
 import { VerdictBadge } from './ui'
 
 const EXAMPLES: { label: string; payload: string; malicious: boolean }[] = [
@@ -32,11 +32,26 @@ const EXAMPLES: { label: string; payload: string; malicious: boolean }[] = [
   },
 ]
 
-export default function Scanner({ onScanned }: { onScanned?: () => void }) {
+export default function Scanner({
+  model,
+  onScanned,
+}: {
+  model: ModelResponse | null
+  onScanned?: () => void
+}) {
   const [query, setQuery] = useState('')
   const [result, setResult] = useState<ScanEvent | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  const trainRows = model?.datasets?.train?.rows
+  const evalRows = model?.datasets?.eval?.rows
+  const sampleNote =
+    trainRows && evalRows
+      ? `trained on ${thousands(trainRows)} samples and evaluated on ${thousands(evalRows)} samples`
+      : trainRows
+        ? `trained on ${thousands(trainRows)} samples`
+        : 'trained on labeled SQL queries'
 
   async function analyze(payload?: string) {
     const q = (payload ?? query).trim()
@@ -62,8 +77,9 @@ export default function Scanner({ onScanned }: { onScanned?: () => void }) {
           SQL Injection Detection
         </h1>
         <p className="mt-1 max-w-2xl text-[13.5px] leading-[1.5] text-[#8b95a7]">
-          Inspect queries in real time with a logistic-regression classifier trained
-          on 148K+ samples to flag tautologies, UNION attacks, time-based blind
+          Inspect queries in real time with{' '}
+          {model?.model ? `a ${model.model} classifier` : 'a trained classifier'}{' '}
+          {sampleNote} to flag tautologies, UNION attacks, time-based blind
           probes, and more.
         </p>
       </div>

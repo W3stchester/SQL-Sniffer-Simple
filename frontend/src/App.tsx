@@ -69,7 +69,11 @@ export default function App() {
             id="top"
             className="mx-auto flex w-full max-w-[1440px] flex-col gap-5 px-4 py-6 sm:px-6 lg:px-8"
           >
-            <Scanner key={`scanner-${resetCount}`} onScanned={handleScanned} />
+            <Scanner
+              key={`scanner-${resetCount}`}
+              model={model.data}
+              onScanned={handleScanned}
+            />
 
             <section id="overview">
               <KpiCards stats={stats.data} />

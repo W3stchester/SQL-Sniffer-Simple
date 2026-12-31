@@ -297,8 +297,9 @@ Additional CLI modes:
   without overwriting `ml/artifacts/`.
 - `--eval-dataset PATH` — supplies a different evaluation CSV for Experiment 2
   (in default, `--train-dataset`, or `--evaluate-only` mode).
-- `--quick-test [--config PATH]` — runs the Cartesian product of a JSON config
-  (see `ml/results/config.json.example`) on a single grouped fold without
+- `python ml/quick_test.py [--config PATH]` — standalone dev-only script that
+  runs the Cartesian product of a JSON config (see `ml/results/config.json.example`)
+  on a single grouped fold (or full CV when `split.fold == "all"`) without
   touching `ml/artifacts/` or saving experimental models. Outputs `config.json`,
   `results.csv`, and `metrics.json` to `ml/results/qtYYYYMMDD_HHMMSS/`.
 - `--evaluate-only [--eval-dataset PATH] [--eval-output PATH]` — loads saved

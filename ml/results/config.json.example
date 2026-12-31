@@ -48,6 +48,7 @@
   },
   "evaluation": {
     "metrics": ["accuracy", "precision", "recall", "f1", "roc_auc", "pr_auc"],
-    "primary_metric": "f1"
+    "primary_metric": "f1",
+    "threshold": [0.35, 0.5]
   }
 }

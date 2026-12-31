@@ -315,10 +315,11 @@ admin' OR '1'='1 --
 
 ```text
 ml/train_model.py
+ml/quick_test.py
 ml/results/config.json.example
 ```
 
-متن گویندگی من در این بخش این است: «اسکریپت `ml/train_model.py` علاوه بر حالت آموزش پیش‌فرض، دو حالت مستقل دیگر هم دارد: حالت ارزیابی بدون آموزش مجدد (`--evaluate-only`) و حالت آزمایش سریع روی یک Fold گروهی (`--quick-test`). در هیچ‌کدام از این دو حالت، آرتیفکت‌های اصلی داخل `ml/artifacts/` بازنویسی نمی‌شوند.»
+متن گویندگی من در این بخش این است: «اسکریپت `ml/train_model.py` علاوه بر حالت آموزش پیش‌فرض، حالت ارزیابی بدون آموزش مجدد (`--evaluate-only`) را هم دارد و ابزار آزمایش سریع (`ml/quick_test.py`) نیز به‌صورت مستقل فقط برای مرحلهٔ توسعه جدا شده است. در هیچ‌کدام از این دو حالت، آرتیفکت‌های اصلی داخل `ml/artifacts/` بازنویسی نمی‌شوند.»
 
 حرکت اجرایی من در این بخش این است که فایل نمونهٔ برچسب‌دار را روی مدل ذخیره‌شده بدون هیچ آموزش مجددی ارزیابی می‌کنم و خروجی JSON را باز می‌کنم.
 
@@ -331,10 +332,10 @@ python ml/train_model.py --evaluate-only --eval-dataset demo_labeled.csv
 حرکت اجرایی من در این بخش این است که یک نمونهٔ آزمایش سریع با فایل تنظیمات JSON را نشان می‌دهم.
 
 ```bash
-python ml/train_model.py --quick-test --config ml/results/config.json.example
+python ml/quick_test.py --config ml/results/config.json.example
 ```
 
-متن گویندگی من در این بخش این است: «در حالت `--quick-test` می‌توان چند مقدار برای پارامترهای `LogisticRegression`، ویژگی‌های کلمه‌ای و کاراکتری، وزن ترکیب آن‌ها و `VarianceThreshold` در یک فایل JSON تعریف کرد؛ برنامه حاصل‌ضرب دکارتی ترکیب‌ها را روی یک Fold گروهی اجرا می‌کند و بدون ذخیرهٔ مدل‌های آزمایشی، `config.json`، `results.csv` و `metrics.json` را در `ml/results/qtYYYYMMDD_HHMMSS/` می‌نویسد.»
+متن گویندگی من در این بخش این است: «در اسکریپت مستقل `ml/quick_test.py` می‌توان چند مقدار برای پارامترهای `LogisticRegression`، ویژگی‌های کلمه‌ای و کاراکتری، وزن ترکیب آن‌ها، `VarianceThreshold` و آستانهٔ تصمیم (`threshold`) در یک فایل JSON تعریف کرد؛ برنامه حاصل‌ضرب دکارتی ترکیب‌ها را روی یک Fold گروهی (یا ۵-Fold کامل با `fold: "all"`) اجرا می‌کند و بدون ذخیرهٔ مدل‌های آزمایشی، `config.json`، `results.csv` و `metrics.json` را در `ml/results/qtYYYYMMDD_HHMMSS/` می‌نویسد.»
 
 ### آموزش ساده — در ویدیو نگو
 

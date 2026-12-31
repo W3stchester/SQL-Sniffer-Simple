@@ -38,7 +38,7 @@ export default function KpiCards({ stats }: KpiProps) {
         valueColor="text-[#7dd3fc]"
         label="Requests Scanned"
         value={thousands(stats.totals.requests)}
-        sub={`${thousands(stats.totals.normal)} normal · ${thousands(stats.totals.attacks)} flagged`}
+        sub={`${thousands(stats.totals.normal)} normal - ${thousands(stats.totals.attacks)} flagged`}
         spark={spark}
         sparkKey="total"
         sparkColor="#38bdf8"

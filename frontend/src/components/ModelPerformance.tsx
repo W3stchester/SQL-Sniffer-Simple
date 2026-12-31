@@ -1,6 +1,6 @@
 import { BrainCircuit, Info } from 'lucide-react'
 import type { ConfusionMatrix, ModelResponse } from '../types'
-import { compactNumber } from '../lib/format'
+import { thousands } from '../lib/format'
 import { Card, SectionHeader, Skeleton } from './ui'
 
 export default function ModelPerformance({
@@ -16,7 +16,7 @@ export default function ModelPerformance({
           title="Model Performance"
           subtitle={
             model
-              ? `${model.model} · ${compactNumber(
+              ? `${model.model} - ${thousands(
                   model.features.n_features,
                 )} features`
               : 'Evaluation metrics'
@@ -24,7 +24,7 @@ export default function ModelPerformance({
           right={
             <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#93c5fd]">
               <BrainCircuit className="h-4 w-4 text-[#3b82f6]" />
-              {model?.model ?? 'LogisticRegression'}
+              {model?.model ?? '—'}
             </span>
           }
         />
@@ -38,7 +38,7 @@ export default function ModelPerformance({
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
             <div className="space-y-4 lg:col-span-2">
               <div className="text-[11.5px] font-semibold text-[#647084]">
-                Independent evaluation · unseen queries
+                Independent evaluation - unseen queries
               </div>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 <Metric label="Accuracy" value={model.headline.accuracy} />
@@ -93,7 +93,7 @@ export default function ModelPerformance({
                   Confusion Matrix
                 </span>
                 <span className="font-mono text-[#647084]">
-                  Exp 2 (unseen) · {compactNumber(model.experiment_2_unseen.samples)} test
+                  Exp 2 (unseen) - {thousands(model.experiment_2_unseen.samples)} test
                 </span>
               </div>
               <ConfusionGrid cm={model.experiment_2_unseen.confusion_matrix} />
@@ -151,7 +151,7 @@ function ExperimentBlock({
         <Row k="F1" v={f1} />
       </div>
       <div className="mt-3 border-t border-[rgba(148,163,184,0.1)] pt-2 font-mono text-[11px] text-[#647084]">
-        {compactNumber(samples)} samples evaluated
+        {thousands(samples)} samples evaluated
       </div>
     </div>
   )
@@ -211,7 +211,7 @@ function ConfusionGrid({ cm }: { cm: ConfusionMatrix }) {
               c.tone === 'good' ? 'text-emerald-300' : 'text-rose-300'
             }`}
           >
-            {compactNumber(c.value)}
+            {thousands(c.value)}
           </div>
           <div className="mt-1 text-[11.5px] font-medium text-[#e2e8f0]">
             {c.label}

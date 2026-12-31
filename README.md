@@ -92,9 +92,9 @@ python ml/train_model.py --eval-dataset "path/to/eval.csv"
 # Custom training dataset (writes to ml/results/trainYYYYMMDD_HHMMSS/)
 python ml/train_model.py --train-dataset "path/to/train.csv"
 
-# Single-fold parameter grid search (writes to ml/results/qtYYYYMMDD_HHMMSS/)
-python ml/train_model.py --quick-test
-python ml/train_model.py --quick-test --config ml/results/config.json.example
+# Dev-only parameter grid search (writes to ml/results/qtYYYYMMDD_HHMMSS/)
+python ml/quick_test.py
+python ml/quick_test.py --config ml/results/config.json.example
 
 # Evaluate saved artifacts without retraining (writes to ml/results/testYYYYMMDD_HHMMSS/)
 python ml/train_model.py --evaluate-only --eval-dataset "path/to/new_dataset.csv"
@@ -136,7 +136,8 @@ sql-sniffer/
 │   └── requirements.txt    # Pinned Python dependencies
 ├── ml/
 │   ├── preprocess.py       # Dataset loader + configurable feature pipeline
-│   ├── train_model.py      # Training, --quick-test, and --evaluate-only CLI
+│   ├── train_model.py      # Core training & --evaluate-only CLI
+│   ├── quick_test.py       # Dev-only grid search & CV tool (safe to remove)
 │   ├── artifacts/          # ML_model.pkl, vectorizer.joblib, metrics.json
 │   └── results/            # config.json.example + timestamped CLI outputs
 ├── frontend/               # React + Vite + TypeScript dashboard

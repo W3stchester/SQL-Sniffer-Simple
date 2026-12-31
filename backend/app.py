@@ -37,6 +37,18 @@ database.init_db()
 DEFAULT_UA = "SQL-Sniffer-Client"
 
 
+def _load_metrics() -> dict | None:
+    if not METRICS_PATH.exists():
+        return None
+    try:
+        return json.loads(METRICS_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+_metrics_cache: dict | None = _load_metrics()
+
+
 @app.get("/api/health")
 def health():
     return jsonify(
@@ -48,22 +60,29 @@ def health():
 
 @app.get("/api/model")
 def model_info():
-    if METRICS_PATH.exists():
-        return jsonify(json.loads(METRICS_PATH.read_text()))
+    if _metrics_cache is not None:
+        return jsonify(_metrics_cache)
     return jsonify(error="metrics not found; run ml/train_model.py"), 404
 
 
 @app.post("/api/scan")
 def scan():
-    data = request.get_json(silent=True) or {}
-    query = (data.get("query") or "").strip()
-    if not query:
-        return jsonify(error="missing 'query'"), 400
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        data = {}
 
-    source = data.get("source") or "scanner"
-    method = (data.get("method") or "GET").upper()
-    user_agent = data.get("user_agent") or request.headers.get("User-Agent", DEFAULT_UA)
-    path = data.get("path") or "/search"
+    raw_query = data.get("query")
+    if not isinstance(raw_query, str) or not raw_query.strip():
+        return jsonify(error="missing or invalid 'query' (must be a non-empty string)"), 400
+    query = raw_query.strip()
+
+    source = data.get("source") if isinstance(data.get("source"), str) and data.get("source") else "scanner"
+    raw_method = data.get("method")
+    method = raw_method.upper() if isinstance(raw_method, str) and raw_method else "GET"
+    raw_ua = data.get("user_agent")
+    user_agent = raw_ua if isinstance(raw_ua, str) and raw_ua else request.headers.get("User-Agent", DEFAULT_UA)
+    raw_path = data.get("path")
+    path = raw_path if isinstance(raw_path, str) and raw_path else "/search"
 
     result = detection.detect(query)
     log_line = accesslog.write_access_log(
@@ -86,13 +105,22 @@ def scan():
 
 @app.post("/api/reset")
 def reset():
+    global _metrics_cache
     cleared = database.clear_events()
+    _metrics_cache = _load_metrics()
     return jsonify(status="ok", cleared=cleared)
 
 
 @app.get("/api/events")
 def events():
-    limit = min(int(request.args.get("limit", 50)), 500)
+    raw_limit = request.args.get("limit", "50")
+    try:
+        limit = int(raw_limit)
+    except (TypeError, ValueError):
+        return jsonify(error="invalid 'limit' (must be an integer)"), 400
+    if limit < 1:
+        return jsonify(error="invalid 'limit' (must be >= 1)"), 400
+    limit = min(limit, 500)
     verdict = request.args.get("verdict")
     return jsonify(events=database.recent_events(limit=limit, verdict=verdict))
 
@@ -100,9 +128,8 @@ def events():
 @app.get("/api/stats")
 def stats():
     data = database.get_stats()
-    if METRICS_PATH.exists():
-        m = json.loads(METRICS_PATH.read_text())
-        data["model"] = m.get("headline", {})
+    if _metrics_cache is not None:
+        data["model"] = _metrics_cache.get("headline", {})
     return jsonify(data)
 
 

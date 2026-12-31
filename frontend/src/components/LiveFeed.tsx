@@ -29,7 +29,7 @@ export default function LiveFeed({
         <SectionHeader
           eyebrow="Real time"
           title="Live Detection Feed"
-          subtitle="Auto-refreshing every 4 seconds · newest first."
+          subtitle="Auto-refreshing every 4 seconds - newest first."
           right={
             <div className="flex items-center gap-3">
               <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-emerald-400">
@@ -120,7 +120,7 @@ function FeedRow({ event }: { event: ScanEvent }) {
             {event.method} {event.path}
           </span>
         )}
-        {event.method && event.path && <span aria-hidden="true">·</span>}
+        {event.method && event.path && <span aria-hidden="true">-</span>}
         <span className="tabular-nums">
           {(event.confidence * 100).toFixed(event.confidence < 0.01 ? 2 : 0)}%
           confidence

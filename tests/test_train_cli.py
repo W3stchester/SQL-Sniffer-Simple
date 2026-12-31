@@ -329,6 +329,7 @@ def _install_fake_deps():
 
 _USING_STUBS = _install_fake_deps()
 tm = importlib.import_module("ml.train_model")
+qt = importlib.import_module("ml.quick_test")
 prep = importlib.import_module("ml.preprocess")
 
 
@@ -344,30 +345,36 @@ def _write_csv(path: Path, rows: list[tuple[str, int]]) -> Path:
 class TrainCliTest(unittest.TestCase):
     def test_example_config_is_valid_and_expands_cartesian_product(self):
         cfg_path = ROOT / "ml" / "results" / "config.json.example"
-        cfg = tm.load_and_validate_quick_test_config(cfg_path)
-        trials = tm.expand_quick_test_trials(cfg)
-        # 3 C * 2 solver * 1 max_iter * 2 class_weight = 12
-        self.assertEqual(len(trials), 12)
+        cfg = qt.load_and_validate_quick_test_config(cfg_path)
+        trials = qt.expand_quick_test_trials(cfg)
+        # 3 C * 2 solver * 1 max_iter * 2 class_weight * 2 threshold = 24
+        self.assertEqual(len(trials), 24)
         self.assertEqual(cfg["classifier"]["algorithm"], "logistic_regression")
         self.assertEqual(cfg["evaluation"]["primary_metric"], "f1")
+        self.assertEqual(cfg["evaluation"]["threshold"], [0.35, 0.5])
 
     def test_arg_conflicts_rejected(self):
         parser = tm.build_parser()
         invalid_invocations = [
             ["--evaluate-only", "--train-dataset", "a.csv"],
             ["--evaluate-only", "--config", "c.json"],
-            ["--quick-test", "--train-dataset", "a.csv"],
-            ["--quick-test", "--eval-dataset", "b.csv"],
-            ["--quick-test", "--eval-output", "out.json"],
             ["--eval-output", "out.json"],
-            ["--config", "c.json"],
-            ["--evaluate-only", "--quick-test"],
+            ["--quick-test"],
         ]
         for argv in invalid_invocations:
             with self.subTest(argv=argv):
                 with self.assertRaises(SystemExit):
                     args = parser.parse_args(argv)
                     tm.validate_args(parser, args)
+
+        # --config is valid in normal training mode
+        args = parser.parse_args(["--config", "c.json"])
+        tm.validate_args(parser, args)
+        self.assertEqual(args.config, Path("c.json"))
+
+        # quick_test.py has its own standalone CLI parser
+        qt_args = qt.build_parser().parse_args(["--config", "c.json"])
+        self.assertEqual(qt_args.config, Path("c.json"))
 
     def test_config_validation_catches_invalid_inputs(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -380,31 +387,36 @@ class TrainCliTest(unittest.TestCase):
                 "empty_list": json.dumps({"classifier": {"params": {"C": []}}}),
                 "bad_ngram": json.dumps({"features": {"word": {"ngram_range": [3, 1]}}}),
                 "bad_analyzer": json.dumps({"features": {"char": {"analyzer": "word"}}}),
+                "thr_zero": json.dumps({"evaluation": {"threshold": 0}}),
+                "thr_one": json.dumps({"evaluation": {"threshold": 1.0}}),
+                "thr_gt_one": json.dumps({"evaluation": {"threshold": [0.5, 1.2]}}),
+                "thr_empty": json.dumps({"evaluation": {"threshold": []}}),
+                "thr_str": json.dumps({"evaluation": {"threshold": "0.5"}}),
             }
             for name, content in bad_cases.items():
                 p = Path(tmp) / f"{name}.json"
                 p.write_text(content, encoding="utf-8")
                 with self.subTest(case=name):
                     with self.assertRaises(ValueError):
-                        tm.load_and_validate_quick_test_config(p)
+                        qt.load_and_validate_quick_test_config(p)
 
     def test_validate_trial_rejects_incompatible_combos(self):
-        base = tm.expand_quick_test_trials(tm.build_default_quick_test_config())[0]
+        base = qt.expand_quick_test_trials(qt.build_default_quick_test_config())[0]
 
         both_off = json.loads(json.dumps(base))
         both_off["word"]["enabled"] = False
         both_off["char"]["enabled"] = False
-        self.assertIsNotNone(tm.validate_trial(both_off))
+        self.assertIsNotNone(qt.validate_trial(both_off))
 
         bad_solver = json.loads(json.dumps(base))
         bad_solver["classifier_params"]["solver"] = "liblinear"
         bad_solver["classifier_params"]["penalty"] = "elasticnet"
-        self.assertIsNotNone(tm.validate_trial(bad_solver))
+        self.assertIsNotNone(qt.validate_trial(bad_solver))
 
         bad_df = json.loads(json.dumps(base))
         bad_df["word"]["min_df"] = 0.8
         bad_df["word"]["max_df"] = 0.2
-        self.assertIsNotNone(tm.validate_trial(bad_df))
+        self.assertIsNotNone(qt.validate_trial(bad_df))
 
     def test_build_vectorizer_modes(self):
         default_pipe = prep.build_vectorizer()
@@ -590,10 +602,10 @@ class TrainCliTest(unittest.TestCase):
                 created_vecs.append(v)
                 return v
 
-            with mock.patch.object(tm, "RESULTS_DIR", results), \
-                 mock.patch.object(tm, "load_dataset", side_effect=_fake_load_csv), \
-                 mock.patch.object(tm, "build_vectorizer", side_effect=_make_vec):
-                tm.run_quick_test(cfg_path)
+            with mock.patch.object(qt, "RESULTS_DIR", results), \
+                 mock.patch.object(qt, "load_dataset", side_effect=_fake_load_csv), \
+                 mock.patch.object(qt, "build_vectorizer", side_effect=_make_vec):
+                qt.run_quick_test(cfg_path)
 
             qt_dirs = list(results.glob("qt*"))
             self.assertEqual(len(qt_dirs), 1)
@@ -625,6 +637,118 @@ class TrainCliTest(unittest.TestCase):
             statuses = [r["status"] for r in csv_rows]
             self.assertEqual(statuses.count("ok"), 2)
             self.assertEqual(statuses.count("invalid"), 2)
+
+    def test_quick_test_full_cv_computes_mean_and_std(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            results = root / "results"
+            results.mkdir()
+            train_csv = _write_csv(
+                root / "cv_train.csv",
+                [(f"normal {i}", 0) for i in range(10)] + [(f"' OR {i}={i}", 1) for i in range(10)],
+            )
+            cfg_path = root / "cv.json"
+            cfg_path.write_text(
+                json.dumps(
+                    {
+                        "dataset": {"train_path": str(train_csv)},
+                        "split": {"n_splits": 5, "fold": "all", "shuffle": True, "random_state": 42},
+                        "classifier": {"params": {"C": [2.0], "solver": ["liblinear"]}},
+                        "evaluation": {
+                            "metrics": ["accuracy", "precision", "recall", "f1"],
+                            "primary_metric": "f1",
+                            "threshold": [0.35, 0.5],
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            created_vecs: list[_FakeVectorizer] = []
+
+            def _make_vec(**kwargs):
+                v = _FakeVectorizer(**kwargs)
+                created_vecs.append(v)
+                return v
+
+            with mock.patch.object(qt, "RESULTS_DIR", results), \
+                 mock.patch.object(qt, "load_dataset", side_effect=_fake_load_csv), \
+                 mock.patch.object(qt, "build_vectorizer", side_effect=_make_vec):
+                qt.run_quick_test(cfg_path)
+
+            qdir = next(results.glob("qt*"))
+            summary = json.loads((qdir / "metrics.json").read_text(encoding="utf-8"))
+            self.assertEqual(summary["split"]["fold"], "all")
+            self.assertEqual(summary["split"]["folds_evaluated"], 5)
+            self.assertEqual(summary["summary"]["total_trials"], 2)
+            self.assertEqual(summary["summary"]["succeeded"], 2)
+            self.assertIn("metrics_std", summary["best_trial"])
+            self.assertIn("f1", summary["best_trial"]["metrics_std"])
+            # 2 trials * 5 folds = 10 vectorizer fits
+            self.assertEqual(len(created_vecs), 10)
+
+            with (qdir / "results.csv").open(encoding="utf-8") as f:
+                csv_rows = list(csv.DictReader(f))
+            self.assertEqual(len(csv_rows), 2)
+            self.assertEqual([float(r["eval_threshold"]) for r in csv_rows], [0.35, 0.5])
+            for metric in ("accuracy_std", "precision_std", "recall_std", "f1_std"):
+                self.assertIn(metric, csv_rows[0])
+                self.assertNotEqual(csv_rows[0][metric], "")
+
+    def test_normal_training_with_config_single_and_multi_value(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            artifacts = root / "artifacts"
+            artifacts.mkdir()
+            train_csv = _write_csv(
+                root / "train.csv",
+                [(f"normal {i}", 0) for i in range(6)] + [(f"' OR {i}={i}", 1) for i in range(6)],
+            )
+            eval_csv = _write_csv(
+                root / "eval.csv",
+                [("normal 0", 0), ("unseen normal", 0), ("' OR 9=9", 1)],
+            )
+            model_path = artifacts / "ML_model.pkl"
+            vec_path = artifacts / "vectorizer.joblib"
+            metrics_path = artifacts / "metrics.json"
+
+            single_cfg = root / "single.json"
+            single_cfg.write_text(
+                json.dumps(
+                    {
+                        "dataset": {"train_path": str(train_csv)},
+                        "classifier": {"params": {"C": 2.5, "solver": "liblinear"}},
+                        "evaluation": {"threshold": 0.35},
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            with mock.patch.object(tm, "MODEL_PATH", model_path), \
+                 mock.patch.object(tm, "VECTORIZER_PATH", vec_path), \
+                 mock.patch.object(tm, "METRICS_PATH", metrics_path), \
+                 mock.patch.object(tm, "load_dataset", side_effect=_fake_load_csv), \
+                 mock.patch.object(tm, "build_vectorizer", side_effect=lambda **kw: _FakeVectorizer(**kw)):
+                tm.run_training(train_csv, eval_csv, config_path=single_cfg)
+
+            self.assertTrue(model_path.is_file())
+            self.assertTrue(vec_path.is_file())
+            m = json.loads(metrics_path.read_text(encoding="utf-8"))
+            self.assertEqual(m["threshold"], 0.35)
+            self.assertEqual(m["model_params"]["C"], 2.5)
+
+            multi_cfg = root / "multi.json"
+            multi_cfg.write_text(
+                json.dumps(
+                    {
+                        "dataset": {"train_path": str(train_csv)},
+                        "classifier": {"params": {"C": [1.0, 4.0]}},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError):
+                tm.run_training(train_csv, eval_csv, config_path=multi_cfg)
 
 
 if __name__ == "__main__":

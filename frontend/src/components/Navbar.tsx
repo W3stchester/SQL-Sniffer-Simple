@@ -242,7 +242,9 @@ export function Sidebar({
           className="flex shrink-0 items-center gap-2.5 rounded-lg border border-[rgba(148,163,184,0.13)] bg-[#12161f] px-3 py-2.5 text-[#8b95a7]"
           title={
             online
-              ? `Backend online · v${health?.version}`
+              ? health?.version
+                ? `Backend online - v${health.version}`
+                : 'Backend online'
               : 'Backend unreachable'
           }
         >
@@ -260,7 +262,7 @@ export function Sidebar({
                 }`}
               />
               <span>
-                {online ? 'Backend online' : 'Backend offline'} ·{' '}
+                {online ? 'Backend online' : 'Backend offline'} -{' '}
                 {health?.model_loaded ? 'Model ready' : '—'}
               </span>
             </span>

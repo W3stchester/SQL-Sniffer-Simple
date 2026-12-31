@@ -53,7 +53,6 @@ function handleBackendOffline(
   if (method === 'GET' && pathname === '/api/health') {
     return sendJson(res, 200, {
       status: 'offline',
-      version: '1.0.0',
       model_loaded: false,
     })
   }
@@ -64,18 +63,13 @@ function handleBackendOffline(
   }
   if (method === 'GET' && pathname === '/api/stats') {
     const metrics = readMetrics()
-    const headline = (metrics?.headline as Record<string, number> | undefined) ?? {
-      accuracy: 0,
-      precision: 0,
-      recall: 0,
-      f1: 0,
-    }
+    const headline = metrics?.headline as Record<string, number> | undefined
     return sendJson(res, 200, {
       totals: { requests: 0, attacks: 0, normal: 0, attack_rate: 0 },
       last_24h: { attacks: 0 },
       timeseries: emptyTimeseries(),
       by_type: [],
-      model: headline,
+      ...(headline ? { model: headline } : {}),
     })
   }
   if (method === 'GET' && pathname === '/api/events') {
