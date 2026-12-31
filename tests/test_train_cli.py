@@ -400,6 +400,14 @@ class TrainCliTest(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         qt.load_and_validate_quick_test_config(p)
 
+            comment_cfg = Path(tmp) / "with_comments.json"
+            comment_cfg.write_text(
+                '{\n  "dataset": {"train_path": "dir//train.csv"} // trailing comment\n}\n',
+                encoding="utf-8",
+            )
+            parsed = qt.load_and_validate_quick_test_config(comment_cfg)
+            self.assertEqual(parsed["dataset"]["train_path"], "dir//train.csv")
+
     def test_validate_trial_rejects_incompatible_combos(self):
         base = qt.expand_quick_test_trials(qt.build_default_quick_test_config())[0]
 
@@ -688,8 +696,8 @@ class TrainCliTest(unittest.TestCase):
             self.assertEqual(summary["summary"]["succeeded"], 2)
             self.assertIn("metrics_std", summary["best_trial"])
             self.assertIn("f1", summary["best_trial"]["metrics_std"])
-            # 2 trials * 5 folds = 10 vectorizer fits
-            self.assertEqual(len(created_vecs), 10)
+            # fit_cache reuses the 5 fitted folds across both thresholds [0.35, 0.5]
+            self.assertEqual(len(created_vecs), 5)
 
             with (qdir / "results.csv").open(encoding="utf-8") as f:
                 csv_rows = list(csv.DictReader(f))
@@ -769,6 +777,140 @@ class TrainCliTest(unittest.TestCase):
             with self.subTest(a=a, b=b):
                 res = list(tm.query_groups(_FakeSeries([a, b])))
                 self.assertEqual(res[0], res[1])
+
+    def test_validation_config_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_cases = {
+                "val_not_object": json.dumps({"validation": True}),
+                "val_unknown_key": json.dumps({"validation": {"enabled": False, "foo": 1}}),
+                "val_enabled_not_bool": json.dumps({"validation": {"enabled": "yes"}}),
+                "val_unseen_not_bool": json.dumps({"validation": {"unseen_only": 1}}),
+                "val_enabled_missing_path": json.dumps({"validation": {"enabled": True, "path": None}}),
+                "val_enabled_empty_path": json.dumps({"validation": {"enabled": True, "path": "   "}}),
+                "val_bad_path_type": json.dumps({"validation": {"enabled": False, "path": 123}}),
+                "val_bad_primary_metric": json.dumps(
+                    {
+                        "evaluation": {"metrics": ["accuracy", "f1"], "primary_metric": "f1"},
+                        "validation": {"primary_metric": "roc_auc"},
+                    }
+                ),
+                "val_thr_zero": json.dumps({"validation": {"threshold": 0}}),
+                "val_thr_gt_one": json.dumps({"validation": {"threshold": [0.4, 1.2]}}),
+                "val_thr_empty": json.dumps({"validation": {"threshold": []}}),
+                "val_thr_str": json.dumps({"validation": {"threshold": "0.5"}}),
+            }
+            for name, content in bad_cases.items():
+                p = Path(tmp) / f"{name}.json"
+                p.write_text(content, encoding="utf-8")
+                with self.subTest(case=name):
+                    with self.assertRaises(ValueError):
+                        qt.load_and_validate_quick_test_config(p)
+
+    def test_quick_test_independent_validation_with_cache_and_unseen_filter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            results = root / "results"
+            results.mkdir()
+            train_csv = _write_csv(
+                root / "train.csv",
+                [(f"normal {i}", 0) for i in range(10)] + [(f"' OR {i}={i}", 1) for i in range(10)],
+            )
+            val_csv = _write_csv(
+                root / "val.csv",
+                [
+                    ("normal 0", 0),            # exact overlap -> excluded
+                    ("' OR 1 = 1", 1),          # operator-spacing overlap with ' OR 1=1 -> excluded
+                    ("brand new benign", 0),    # unseen benign
+                    ("' UNION SELECT 99", 1),   # unseen attack
+                ],
+            )
+            cfg_path = root / "val_exp.json"
+            cfg_path.write_text(
+                json.dumps(
+                    {
+                        "dataset": {"train_path": str(train_csv)},
+                        "split": {"n_splits": 5, "fold": 0, "shuffle": True, "random_state": 42},
+                        "classifier": {"params": {"C": [1.0], "solver": ["liblinear"]}},
+                        "evaluation": {
+                            "metrics": ["accuracy", "precision", "recall", "f1"],
+                            "primary_metric": "f1",
+                            "threshold": [0.5],
+                        },
+                        "validation": {
+                            "enabled": True,
+                            "path": str(val_csv),
+                            "unseen_only": True,
+                            "primary_metric": "recall",
+                            "threshold": [0.35, 0.5],
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            created_vecs: list[_FakeVectorizer] = []
+
+            def _make_vec(**kwargs):
+                v = _FakeVectorizer(**kwargs)
+                created_vecs.append(v)
+                return v
+
+            with mock.patch.object(qt, "RESULTS_DIR", results), \
+                 mock.patch.object(qt, "load_dataset", side_effect=_fake_load_csv), \
+                 mock.patch.object(qt, "build_vectorizer", side_effect=_make_vec):
+                qt.run_quick_test(cfg_path)
+
+            qdir = next(results.glob("qt*"))
+            summary = json.loads((qdir / "metrics.json").read_text(encoding="utf-8"))
+            self.assertEqual(summary["summary"]["total_trials"], 2)
+            self.assertEqual(summary["summary"]["succeeded"], 2)
+            self.assertTrue(summary["validation"]["enabled"])
+            self.assertEqual(summary["validation"]["total_rows"], 4)
+            self.assertEqual(summary["validation"]["evaluated_rows"], 2)
+            self.assertTrue(summary["validation"]["unseen_only"])
+            self.assertEqual(summary["validation"]["primary_metric"], "recall")
+            self.assertEqual(summary["validation"]["thresholds"], [0.35, 0.5])
+
+            best = summary["best_trial"]
+            self.assertIsNotNone(best)
+            self.assertEqual(best["ranked_on"], "validation")
+            self.assertEqual(best["primary_metric"], "recall")
+            self.assertEqual(best["params"]["validation"]["threshold"], 0.35)
+            self.assertEqual(best["validation_metrics"]["samples"], 2)
+
+            # fit_cache: only 1 CV vectorizer fit + 1 full-train vectorizer fit across 2 thresholds
+            self.assertEqual(len(created_vecs), 2)
+            self.assertEqual(len(created_vecs[0].fit_calls[0]), 16)
+            self.assertEqual(len(created_vecs[1].fit_calls[0]), 20)
+            self.assertEqual(len(created_vecs[1].transform_calls[0]), 2)
+
+            with (qdir / "results.csv").open(encoding="utf-8") as f:
+                csv_rows = list(csv.DictReader(f))
+            self.assertEqual(len(csv_rows), 2)
+            self.assertEqual([float(r["val_threshold"]) for r in csv_rows], [0.35, 0.5])
+            for col in ("val_samples", "val_accuracy", "val_precision", "val_recall", "val_f1", "val_tn", "val_fp", "val_fn", "val_tp"):
+                self.assertIn(col, csv_rows[0])
+            self.assertEqual(int(csv_rows[0]["val_samples"]), 2)
+
+            # All validation rows overlapping train -> ValueError when unseen_only is true
+            overlap_csv = _write_csv(root / "val_overlap.csv", [("NORMAL 0", 0), ("' or 1 = 1", 1)])
+            overlap_cfg = root / "val_overlap.json"
+            overlap_cfg.write_text(
+                json.dumps(
+                    {
+                        "dataset": {"train_path": str(train_csv)},
+                        "validation": {"enabled": True, "path": str(overlap_csv), "unseen_only": True},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            results2 = root / "results_overlap"
+            results2.mkdir()
+            with mock.patch.object(qt, "RESULTS_DIR", results2), \
+                 mock.patch.object(qt, "load_dataset", side_effect=_fake_load_csv), \
+                 mock.patch.object(qt, "build_vectorizer", side_effect=_make_vec):
+                with self.assertRaises(ValueError):
+                    qt.run_quick_test(overlap_cfg)
 
 
 if __name__ == "__main__":

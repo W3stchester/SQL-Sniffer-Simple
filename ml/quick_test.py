@@ -17,6 +17,7 @@ import argparse
 import csv
 import itertools
 import json
+import re
 import statistics
 import sys
 import time
@@ -41,7 +42,7 @@ from ml.preprocess import (  # noqa: E402
 from ml.train_model import (  # noqa: E402
     CLASSIFIER_PARAMS,
     RANDOM_STATE,
-    _predict_with_threshold,
+    _positive_scores,
     _scores,
     _timestamp_tag,
     _utc_now_iso,
@@ -122,6 +123,13 @@ def build_default_quick_test_config() -> dict[str, Any]:
             "primary_metric": "f1",
             "threshold": [0.5],
         },
+        "validation": {
+            "enabled": False,
+            "path": None,
+            "unseen_only": True,
+            "primary_metric": None,
+            "threshold": None,
+        },
     }
 
 
@@ -177,6 +185,15 @@ def _validate_df_value(val: Any, name: str) -> int | float:
     raise ValueError(f"{name} must be an int >= 1 or float in (0, 1], got {val!r}.")
 
 
+_JSON_COMMENT_RE = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*')
+
+
+def _strip_json_comments(text: str) -> str:
+    return _JSON_COMMENT_RE.sub(
+        lambda m: m.group(0) if m.group(0).startswith('"') else "", text
+    )
+
+
 def load_and_validate_quick_test_config(config_path: Path | None) -> dict[str, Any]:
     """Merge user JSON config (if any) over defaults and validate schema & types."""
     cfg = build_default_quick_test_config()
@@ -184,7 +201,8 @@ def load_and_validate_quick_test_config(config_path: Path | None) -> dict[str, A
         if not config_path.is_file():
             raise FileNotFoundError(f"Config file not found: {config_path}")
         try:
-            user_cfg = json.loads(config_path.read_text(encoding="utf-8"))
+            raw_text = config_path.read_text(encoding="utf-8")
+            user_cfg = json.loads(_strip_json_comments(raw_text))
         except Exception as exc:
             raise ValueError(f"Invalid JSON in config file {config_path}: {exc}") from exc
         if not isinstance(user_cfg, dict):
@@ -265,6 +283,21 @@ def load_and_validate_quick_test_config(config_path: Path | None) -> dict[str, A
                     cfg["evaluation"]["threshold"] = _as_list(v)
                 else:
                     cfg["evaluation"][k] = v
+
+        if "validation" in user_cfg:
+            val_user = user_cfg["validation"]
+            if not isinstance(val_user, dict):
+                raise ValueError("config.validation must be an object.")
+            _check_unknown_keys(
+                val_user,
+                {"enabled", "path", "unseen_only", "primary_metric", "threshold"},
+                "validation",
+            )
+            for k, v in val_user.items():
+                if k == "threshold" and v is not None:
+                    cfg["validation"]["threshold"] = _as_list(v)
+                else:
+                    cfg["validation"][k] = v
 
     # ---- Validate normalized config ----
     if not isinstance(cfg["dataset"]["train_path"], str) or not cfg["dataset"]["train_path"].strip():
@@ -385,6 +418,35 @@ def load_and_validate_quick_test_config(config_path: Path | None) -> dict[str, A
             )
     ev["threshold"] = [float(t) for t in thresholds]
 
+    val_cfg = cfg["validation"]
+    if not _is_bool(val_cfg["enabled"]):
+        raise ValueError(f"validation.enabled must be a boolean, got {val_cfg['enabled']!r}.")
+    if not _is_bool(val_cfg["unseen_only"]):
+        raise ValueError(
+            f"validation.unseen_only must be a boolean, got {val_cfg['unseen_only']!r}."
+        )
+    if val_cfg["enabled"]:
+        if not isinstance(val_cfg["path"], str) or not val_cfg["path"].strip():
+            raise ValueError("validation.path must be a non-empty string when validation.enabled is true.")
+    elif val_cfg["path"] is not None and (
+        not isinstance(val_cfg["path"], str) or not val_cfg["path"].strip()
+    ):
+        raise ValueError("validation.path must be a non-empty string or null.")
+    if val_cfg["primary_metric"] is not None and val_cfg["primary_metric"] not in metrics_list:
+        raise ValueError(
+            f"validation.primary_metric {val_cfg['primary_metric']!r} must be included in evaluation.metrics {metrics_list}."
+        )
+    if val_cfg["threshold"] is not None:
+        v_thresholds = val_cfg["threshold"]
+        if not v_thresholds:
+            raise ValueError("validation.threshold must not be an empty list.")
+        for t in v_thresholds:
+            if not _is_number(t) or not (0.0 < float(t) < 1.0):
+                raise ValueError(
+                    f"validation.threshold values must be numbers strictly between 0 and 1, got {t!r}."
+                )
+        val_cfg["threshold"] = [float(t) for t in v_thresholds]
+
     return cfg
 
 
@@ -402,22 +464,31 @@ def expand_quick_test_trials(cfg: dict[str, Any]) -> list[dict[str, Any]]:
     fs_combos = _expand_section(cfg["feature_selection"])
     thresholds = list(cfg["evaluation"]["threshold"])
 
+    val_cfg = cfg["validation"]
+    use_separate_val_thr = val_cfg["enabled"] and val_cfg["threshold"] is not None
+    val_thresholds: list[float | None] = (
+        list(val_cfg["threshold"]) if use_separate_val_thr else [None]
+    )
+
     trials: list[dict[str, Any]] = []
-    for idx, (clf_p, word_p, char_p, comb_p, fs_p, thr) in enumerate(
-        itertools.product(clf_combos, word_combos, char_combos, combo_combos, fs_combos, thresholds),
+    for idx, (clf_p, word_p, char_p, comb_p, fs_p, thr, vthr) in enumerate(
+        itertools.product(
+            clf_combos, word_combos, char_combos, combo_combos, fs_combos, thresholds, val_thresholds
+        ),
         start=1,
     ):
-        trials.append(
-            {
-                "trial_id": idx,
-                "classifier_params": dict(clf_p),
-                "word": dict(word_p),
-                "char": dict(char_p),
-                "combination": dict(comb_p),
-                "feature_selection": dict(fs_p),
-                "threshold": float(thr),
-            }
-        )
+        trial: dict[str, Any] = {
+            "trial_id": idx,
+            "classifier_params": dict(clf_p),
+            "word": dict(word_p),
+            "char": dict(char_p),
+            "combination": dict(comb_p),
+            "feature_selection": dict(fs_p),
+            "threshold": float(thr),
+        }
+        if val_cfg["enabled"]:
+            trial["val_threshold"] = float(thr if vthr is None else vthr)
+        trials.append(trial)
     return trials
 
 
@@ -510,8 +581,10 @@ def _flatten_trial_row(
     n_features: int | None,
     scores: dict[str, Any] | None,
     metrics_std: dict[str, float] | None,
+    val_scores: dict[str, Any] | None,
     metrics_list: list[str],
     include_std: bool,
+    include_val: bool,
 ) -> dict[str, Any]:
     row: dict[str, Any] = {
         "trial_id": trial["trial_id"],
@@ -521,6 +594,9 @@ def _flatten_trial_row(
         "n_features": n_features if n_features is not None else "",
         "eval_threshold": trial["threshold"],
     }
+    if include_val:
+        row["val_threshold"] = trial.get("val_threshold", trial["threshold"])
+        row["val_samples"] = val_scores["samples"] if val_scores else ""
     for k, v in trial["classifier_params"].items():
         row[f"clf_{k}"] = json.dumps(v) if isinstance(v, (dict, list)) else ("" if v is None else v)
     for k, v in trial["word"].items():
@@ -542,6 +618,14 @@ def _flatten_trial_row(
     cm = scores.get("confusion_matrix") if scores else None
     for cm_key in ("tn", "fp", "fn", "tp"):
         row[cm_key] = "" if not cm else cm[cm_key]
+
+    if include_val:
+        for metric in metrics_list:
+            vval = val_scores.get(metric) if val_scores else None
+            row[f"val_{metric}"] = "" if vval is None else vval
+        vcm = val_scores.get("confusion_matrix") if val_scores else None
+        for cm_key in ("tn", "fp", "fn", "tp"):
+            row[f"val_{cm_key}"] = "" if not vcm else vcm[cm_key]
     return row
 
 
@@ -582,8 +666,18 @@ def run_quick_test(config_path: Path | None = None) -> None:
     metrics_list: list[str] = list(cfg["evaluation"]["metrics"])
     primary_metric: str = cfg["evaluation"]["primary_metric"]
     split_cfg = cfg["split"]
+    val_cfg = cfg["validation"]
+    use_val = bool(val_cfg["enabled"])
+    val_primary = val_cfg["primary_metric"] or primary_metric
     algorithm = cfg["classifier"]["algorithm"]
     clf_cls = SUPPORTED_ALGORITHMS[algorithm]
+
+    val_path: Path | None = None
+    if use_val:
+        val_path = _resolve_path(val_cfg["path"])
+        if not val_path.is_file():
+            raise FileNotFoundError(f"Validation CSV not found: {val_path}")
+        val_cfg["path"] = str(val_path)
 
     out_dir = RESULTS_DIR / f"qt{_timestamp_tag()}"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -600,6 +694,8 @@ def run_quick_test(config_path: Path | None = None) -> None:
     )
     print(f"Quick Test starting: {total} trial(s) on {mode_label}")
     print(f"  dataset: {train_path}")
+    if use_val:
+        print(f"  val set: {val_path} (unseen_only={val_cfg['unseen_only']})")
     print(f"  output : {out_dir}")
 
     train_df = load_dataset(train_path)
@@ -618,11 +714,57 @@ def run_quick_test(config_path: Path | None = None) -> None:
     else:
         print(f"  folds prepared: {len(folds)} grouped folds")
 
+    val_eval_queries = None
+    val_eval_labels = None
+    val_total_rows = 0
+    val_eval_rows = 0
+    if use_val and val_path is not None:
+        val_df = load_dataset(val_path)
+        val_total_rows = int(len(val_df))
+        if val_cfg["unseen_only"]:
+            train_groups = set(query_groups(queries))
+            mask = (~query_groups(val_df["Query"]).isin(train_groups)).to_numpy()
+            mask_vals = list(getattr(mask, "_data", mask))
+            keep_indices = [i for i, keep in enumerate(mask_vals) if keep]
+            if not keep_indices:
+                raise ValueError(
+                    "No unseen queries found in validation dataset relative to train dataset."
+                )
+            val_eval_queries = val_df["Query"].iloc[keep_indices]
+            val_eval_labels = val_df["Label"].iloc[keep_indices]
+        else:
+            val_eval_queries = val_df["Query"]
+            val_eval_labels = val_df["Label"]
+        val_eval_rows = int(len(val_eval_labels))
+        print(f"  val rows  : {val_eval_rows:,} evaluated (of {val_total_rows:,} total)")
+
+    # Cache fitted CV and full-train probabilities per model/feature config so
+    # threshold sweeps never refit the same model twice.
+    fit_cache: dict[str, tuple[list[tuple[Any, Any, Any]], int, tuple[Any, Any] | None]] = {}
+
+    def _model_cache_key(trial: dict[str, Any]) -> str:
+        return json.dumps(
+            {
+                "classifier_params": trial["classifier_params"],
+                "word": trial["word"],
+                "char": trial["char"],
+                "combination": trial["combination"],
+                "feature_selection": trial["feature_selection"],
+            },
+            sort_keys=True,
+        )
+
+    def _apply_threshold(y_score, fallback_pred, thr: float):
+        if y_score is None:
+            return fallback_pred
+        return [1 if float(s) >= thr else 0 for s in y_score]
+
     rows: list[dict[str, Any]] = []
     succeeded = 0
     failed = 0
     best_record: dict[str, Any] | None = None
     best_score = float("-inf")
+    ranking_metric = val_primary if use_val else primary_metric
 
     for trial in trials:
         tid = trial["trial_id"]
@@ -640,37 +782,83 @@ def run_quick_test(config_path: Path | None = None) -> None:
                     n_features=None,
                     scores=None,
                     metrics_std=None,
+                    val_scores=None,
                     metrics_list=metrics_list,
                     include_std=is_full_cv,
+                    include_val=use_val,
                 )
             )
             continue
 
         try:
-            fold_scores: list[dict[str, Any]] = []
-            fold_features: list[int] = []
-            for _, train_idx, test_idx in folds:
-                q_train, y_train = queries.iloc[train_idx], labels.iloc[train_idx]
-                q_test, y_test = queries.iloc[test_idx], labels.iloc[test_idx]
-                vectorizer = build_vectorizer(
-                    word_config=trial["word"],
-                    char_config=trial["char"],
-                    combination_config=trial["combination"],
-                    feature_selection_config=trial["feature_selection"],
-                )
-                X_train = vectorizer.fit_transform(q_train)
-                X_test = vectorizer.transform(q_test)
-                fold_features.append(int(X_train.shape[1]))
+            cache_key = _model_cache_key(trial)
+            if cache_key not in fit_cache:
+                cv_preds_cache: list[tuple[Any, Any, Any]] = []
+                fold_features: list[int] = []
+                for _, train_idx, test_idx in folds:
+                    q_train, y_train = queries.iloc[train_idx], labels.iloc[train_idx]
+                    q_test, y_test = queries.iloc[test_idx], labels.iloc[test_idx]
+                    vectorizer = build_vectorizer(
+                        word_config=trial["word"],
+                        char_config=trial["char"],
+                        combination_config=trial["combination"],
+                        feature_selection_config=trial["feature_selection"],
+                    )
+                    X_train = vectorizer.fit_transform(q_train)
+                    X_test = vectorizer.transform(q_test)
+                    fold_features.append(int(X_train.shape[1]))
 
-                classifier = clf_cls(**trial["classifier_params"])
-                classifier.fit(X_train, y_train)
-                y_pred, y_score = _predict_with_threshold(classifier, X_test, trial["threshold"])
-                fold_scores.append(
-                    _scores(y_test, y_pred, y_score=y_score, metrics_list=metrics_list)
+                    classifier = clf_cls(**trial["classifier_params"])
+                    classifier.fit(X_train, y_train)
+                    y_score = _positive_scores(classifier, X_test)
+                    fallback = None if y_score is not None else classifier.predict(X_test)
+                    cv_preds_cache.append((y_test, y_score, fallback))
+
+                val_pred_cache: tuple[Any, Any] | None = None
+                if use_val and val_eval_queries is not None:
+                    full_vec = build_vectorizer(
+                        word_config=trial["word"],
+                        char_config=trial["char"],
+                        combination_config=trial["combination"],
+                        feature_selection_config=trial["feature_selection"],
+                    )
+                    X_all = full_vec.fit_transform(queries)
+                    X_val = full_vec.transform(val_eval_queries)
+                    full_clf = clf_cls(**trial["classifier_params"])
+                    full_clf.fit(X_all, labels.to_numpy())
+                    vy_score = _positive_scores(full_clf, X_val)
+                    vfallback = None if vy_score is not None else full_clf.predict(X_val)
+                    val_pred_cache = (vy_score, vfallback)
+
+                fit_cache[cache_key] = (
+                    cv_preds_cache,
+                    round(statistics.mean(fold_features)),
+                    val_pred_cache,
                 )
 
+            cv_preds_cache, avg_features, val_pred_cache = fit_cache[cache_key]
+            fold_scores = [
+                _scores(
+                    y_test,
+                    _apply_threshold(y_score, fallback, trial["threshold"]),
+                    y_score=y_score,
+                    metrics_list=metrics_list,
+                )
+                for y_test, y_score, fallback in cv_preds_cache
+            ]
             scores, metrics_std = _aggregate_fold_scores(fold_scores, metrics_list)
-            avg_features = round(statistics.mean(fold_features))
+
+            val_scores: dict[str, Any] | None = None
+            if use_val and val_pred_cache is not None and val_eval_labels is not None:
+                vy_score, vfallback = val_pred_cache
+                vthr = trial["val_threshold"]
+                val_scores = _scores(
+                    val_eval_labels,
+                    _apply_threshold(vy_score, vfallback, vthr),
+                    y_score=vy_score,
+                    metrics_list=metrics_list,
+                )
+
             duration = time.time() - t0
             succeeded += 1
 
@@ -679,9 +867,14 @@ def run_quick_test(config_path: Path | None = None) -> None:
             p_str = f"{primary_val:.2f}%" if isinstance(primary_val, (int, float)) else "n/a"
             if is_full_cv and isinstance(std_val, (int, float)):
                 p_str += f" ± {std_val:.2f}"
+            val_msg = ""
+            if use_val and val_scores is not None:
+                vv = val_scores.get(val_primary)
+                vv_str = f"{vv:.2f}%" if isinstance(vv, (int, float)) else "n/a"
+                val_msg = f" | val_{val_primary}={vv_str} (val_thr={trial['val_threshold']})"
             print(
                 f"  [{tid}/{total}] OK      | {primary_metric}={p_str} | "
-                f"thr={trial['threshold']} | features={avg_features:,} | {duration:.2f}s"
+                f"thr={trial['threshold']}{val_msg} | features={avg_features:,} | {duration:.2f}s"
             )
 
             rows.append(
@@ -693,17 +886,23 @@ def run_quick_test(config_path: Path | None = None) -> None:
                     n_features=avg_features,
                     scores=scores,
                     metrics_std=metrics_std if is_full_cv else None,
+                    val_scores=val_scores,
                     metrics_list=metrics_list,
                     include_std=is_full_cv,
+                    include_val=use_val,
                 )
             )
 
-            if isinstance(primary_val, (int, float)) and primary_val > best_score:
-                best_score = float(primary_val)
+            rank_value = (
+                val_scores.get(ranking_metric) if (use_val and val_scores is not None) else primary_val
+            )
+            if isinstance(rank_value, (int, float)) and rank_value > best_score:
+                best_score = float(rank_value)
                 best_record = {
                     "trial_id": tid,
-                    "primary_metric": primary_metric,
-                    "primary_score": primary_val,
+                    "ranked_on": "validation" if use_val else "cv",
+                    "primary_metric": ranking_metric,
+                    "primary_score": rank_value,
                     "n_features": avg_features,
                     "duration_sec": round(duration, 3),
                     "vectorizer": describe_vectorizer(
@@ -725,6 +924,9 @@ def run_quick_test(config_path: Path | None = None) -> None:
                 }
                 if is_full_cv:
                     best_record["metrics_std"] = metrics_std
+                if use_val and val_scores is not None:
+                    best_record["params"]["validation"] = {"threshold": trial["val_threshold"]}
+                    best_record["validation_metrics"] = val_scores
         except Exception as exc:
             duration = time.time() - t0
             failed += 1
@@ -739,8 +941,10 @@ def run_quick_test(config_path: Path | None = None) -> None:
                     n_features=None,
                     scores=None,
                     metrics_std=None,
+                    val_scores=None,
                     metrics_list=metrics_list,
                     include_std=is_full_cv,
+                    include_val=use_val,
                 )
             )
 
@@ -755,7 +959,7 @@ def run_quick_test(config_path: Path | None = None) -> None:
     total_duration = round(time.time() - t_start, 3)
     split_summary: dict[str, Any] = {
         "method": "StratifiedGroupKFold",
-        "grouping": "lowercase + strip + collapsed whitespace query",
+        "grouping": "lowercase + strip + collapsed whitespace + operator spacing",
         "n_splits": split_cfg["n_splits"],
         "fold": split_cfg["fold"],
         "folds_evaluated": len(folds),
@@ -766,6 +970,20 @@ def run_quick_test(config_path: Path | None = None) -> None:
         _, tr0, te0 = folds[0]
         split_summary["train_size"] = int(len(tr0))
         split_summary["test_size"] = int(len(te0))
+
+    validation_summary: dict[str, Any] = {"enabled": use_val}
+    if use_val and val_path is not None:
+        validation_summary.update(
+            {
+                "file": val_path.name,
+                "path": str(val_path),
+                "total_rows": val_total_rows,
+                "evaluated_rows": val_eval_rows,
+                "unseen_only": bool(val_cfg["unseen_only"]),
+                "primary_metric": val_primary,
+                "thresholds": val_cfg["threshold"] or cfg["evaluation"]["threshold"],
+            }
+        )
 
     summary = {
         "generated_at": _utc_now_iso(),
@@ -786,6 +1004,7 @@ def run_quick_test(config_path: Path | None = None) -> None:
             "thresholds": cfg["evaluation"]["threshold"],
             "scale": "percentage (0-100)",
         },
+        "validation": validation_summary,
         "summary": {
             "total_trials": total,
             "succeeded": succeeded,
@@ -798,7 +1017,10 @@ def run_quick_test(config_path: Path | None = None) -> None:
 
     print(f"\nQuick Test done in {total_duration:.2f}s ({succeeded} succeeded, {failed} failed)")
     if best_record is not None:
-        print(f"Best trial: #{best_record['trial_id']} ({primary_metric}={best_record['primary_score']:.2f}%)")
+        print(
+            f"Best trial: #{best_record['trial_id']} "
+            f"({best_record['ranked_on']} {ranking_metric}={best_record['primary_score']:.2f}%)"
+        )
     print(f"Saved config  -> {config_out}")
     print(f"Saved results -> {results_out}")
     print(f"Saved metrics -> {metrics_out}")
