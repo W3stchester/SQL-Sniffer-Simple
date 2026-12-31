@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-12-30T20:17:53Z",
-  "sklearn_version": "1.2.1",
+  "generated_at": "2026-12-31T17:38:03Z",
+  "sklearn_version": "1.8.0",
   "model": "LogisticRegression",
   "model_params": {
     "C": 4.0,
@@ -8,6 +8,7 @@
     "max_iter": 1000,
     "class_weight": "balanced"
   },
+  "threshold": 0.5,
   "features": {
     "n_features": 80650,
     "vectorizer": "FeatureUnion(word 1-2 gram + char_wb 3-5 gram) -> VarianceThreshold"
@@ -21,22 +22,22 @@
       "file": "clean_sql_dataset.csv",
       "rows": 148324
     },
-    "overlap_note": "unseen-only excludes queries that match training after lowercasing and normalizing whitespace"
+    "overlap_note": "unseen-only excludes queries matching training after lowercasing, whitespace, and operator-spacing normalization"
   },
   "experiment_1": {
-    "accuracy": 99.63,
-    "precision": 99.69,
-    "recall": 99.3,
-    "f1": 99.5,
+    "accuracy": 99.53,
+    "precision": 99.52,
+    "recall": 99.21,
+    "f1": 99.36,
     "confusion_matrix": {
-      "tn": 3892,
-      "fp": 7,
-      "fn": 16,
-      "tp": 2266
+      "tn": 3897,
+      "fp": 11,
+      "fn": 18,
+      "tp": 2258
     },
-    "samples": 6181,
-    "train_size": 24737,
-    "test_size": 6181
+    "samples": 6184,
+    "train_size": 24734,
+    "test_size": 6184
   },
   "experiment_2_full": {
     "accuracy": 92.36,
