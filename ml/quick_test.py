@@ -831,12 +831,24 @@ def run_quick_test(config_path: Path | None = None) -> None:
             sort_keys=True,
         )
 
+    def _feature_cache_key(trial: dict[str, Any]) -> str:
+        return json.dumps(
+            {
+                "word": trial["word"],
+                "char": trial["char"],
+                "combination": trial["combination"],
+                "feature_selection": trial["feature_selection"],
+            },
+            sort_keys=True,
+        )
+
     def _apply_threshold(y_score, fallback_pred, thr: float):
         if y_score is None:
             return fallback_pred
         return [1 if float(s) >= thr else 0 for s in y_score]
 
     unique_model_keys = {_model_cache_key(t) for t in trials if validate_trial(t) is None}
+    unique_feature_keys = {_feature_cache_key(t) for t in trials if validate_trial(t) is None}
     progress = _ProgressTracker(total_trials=total, total_models=len(unique_model_keys))
 
     t_start = time.time()
@@ -848,8 +860,8 @@ def run_quick_test(config_path: Path | None = None) -> None:
         else f"single grouped fold {split_cfg['fold']}/{split_cfg['n_splits']}"
     )
     print(
-        f"Quick Test starting: {total} trial(s) ({len(unique_model_keys)} unique model(s)) "
-        f"on {mode_label}"
+        f"Quick Test starting: {total} trial(s) ({len(unique_model_keys)} unique model(s), "
+        f"{len(unique_feature_keys)} unique vectorizer(s)) on {mode_label}"
     )
     print(f"  dataset: {train_path}")
     if use_val:
@@ -867,6 +879,7 @@ def run_quick_test(config_path: Path | None = None) -> None:
         progress.set_stage("loading train dataset", announce=True)
         train_df = load_dataset(train_path)
         queries, labels = train_df["Query"], train_df["Label"]
+        y_all_np = labels.to_numpy()
 
         progress.set_stage(
             f"preparing {split_cfg['n_splits']}-fold StratifiedGroupKFold split",
@@ -914,12 +927,21 @@ def run_quick_test(config_path: Path | None = None) -> None:
             val_eval_rows = int(len(val_eval_labels))
             progress.log(f"  val rows  : {val_eval_rows:,} evaluated (of {val_total_rows:,} total)")
 
-        # Cache fitted CV and full-train probabilities per model/feature config so
-        # threshold sweeps never refit the same model twice.
+        # Group trials by feature config so each unique vectorizer is fitted only once
+        # and only one vectorized matrix set is kept in memory at a time.
+        feature_groups: dict[str, list[dict[str, Any]]] = {}
+        for trial in trials:
+            feature_groups.setdefault(_feature_cache_key(trial), []).append(trial)
+        ordered_trials = [t for group in feature_groups.values() for t in group]
+
+        # Single-entry vectorizer cache (O(1) RAM) + model probability cache for thresholds.
+        active_feature_key: str | None = None
+        active_fold_matrices: list[tuple[Any, Any, Any, Any, int]] = []
+        active_val_matrices: tuple[Any, Any] | None = None
         fit_cache: dict[str, tuple[list[tuple[Any, Any, Any]], int, tuple[Any, Any] | None]] = {}
         progress.start_trials()
 
-        for trial in trials:
+        for trial in ordered_trials:
             tid = trial["trial_id"]
             t0 = time.time()
             progress.set_stage(f"trial {tid}/{total}: validating parameters")
@@ -951,25 +973,62 @@ def run_quick_test(config_path: Path | None = None) -> None:
                 used_cache = cache_key in fit_cache
                 if not used_cache:
                     model_num = progress.models_fitted + 1
+                    fkey = _feature_cache_key(trial)
+                    if fkey != active_feature_key:
+                        # Free previous matrices before building the next feature pipeline
+                        active_feature_key = None
+                        active_fold_matrices = []
+                        active_val_matrices = None
+                        new_fold_matrices: list[tuple[Any, Any, Any, Any, int]] = []
+                        for fold_pos, (_, train_idx, test_idx) in enumerate(folds, start=1):
+                            progress.set_stage(
+                                f"trial {tid}/{total}: vectorizing fold {fold_pos}/{len(folds)} "
+                                f"(model {model_num}/{len(unique_model_keys)})"
+                            )
+                            q_train, y_train = queries.iloc[train_idx], labels.iloc[train_idx]
+                            q_test, y_test = queries.iloc[test_idx], labels.iloc[test_idx]
+                            vectorizer = build_vectorizer(
+                                word_config=trial["word"],
+                                char_config=trial["char"],
+                                combination_config=trial["combination"],
+                                feature_selection_config=trial["feature_selection"],
+                            )
+                            X_train = vectorizer.fit_transform(q_train)
+                            X_test = vectorizer.transform(q_test)
+                            new_fold_matrices.append(
+                                (X_train, y_train, X_test, y_test, int(X_train.shape[1]))
+                            )
+
+                        new_val_matrices: tuple[Any, Any] | None = None
+                        if use_val and val_eval_queries is not None:
+                            progress.set_stage(
+                                f"trial {tid}/{total}: vectorizing full train + validation "
+                                f"(model {model_num}/{len(unique_model_keys)})"
+                            )
+                            full_vec = build_vectorizer(
+                                word_config=trial["word"],
+                                char_config=trial["char"],
+                                combination_config=trial["combination"],
+                                feature_selection_config=trial["feature_selection"],
+                            )
+                            X_all = full_vec.fit_transform(queries)
+                            X_val = full_vec.transform(val_eval_queries)
+                            new_val_matrices = (X_all, X_val)
+
+                        active_fold_matrices = new_fold_matrices
+                        active_val_matrices = new_val_matrices
+                        active_feature_key = fkey
+
                     cv_preds_cache: list[tuple[Any, Any, Any]] = []
                     fold_features: list[int] = []
-                    for fold_pos, (_, train_idx, test_idx) in enumerate(folds, start=1):
+                    for fold_pos, (X_train, y_train, X_test, y_test, n_feat) in enumerate(
+                        active_fold_matrices, start=1
+                    ):
                         progress.set_stage(
                             f"trial {tid}/{total}: fitting fold {fold_pos}/{len(folds)} "
                             f"(model {model_num}/{len(unique_model_keys)})"
                         )
-                        q_train, y_train = queries.iloc[train_idx], labels.iloc[train_idx]
-                        q_test, y_test = queries.iloc[test_idx], labels.iloc[test_idx]
-                        vectorizer = build_vectorizer(
-                            word_config=trial["word"],
-                            char_config=trial["char"],
-                            combination_config=trial["combination"],
-                            feature_selection_config=trial["feature_selection"],
-                        )
-                        X_train = vectorizer.fit_transform(q_train)
-                        X_test = vectorizer.transform(q_test)
-                        fold_features.append(int(X_train.shape[1]))
-
+                        fold_features.append(n_feat)
                         classifier = clf_cls(**trial["classifier_params"])
                         classifier.fit(X_train, y_train)
                         y_score = _positive_scores(classifier, X_test)
@@ -977,21 +1036,14 @@ def run_quick_test(config_path: Path | None = None) -> None:
                         cv_preds_cache.append((y_test, y_score, fallback))
 
                     val_pred_cache: tuple[Any, Any] | None = None
-                    if use_val and val_eval_queries is not None:
+                    if use_val and active_val_matrices is not None:
                         progress.set_stage(
                             f"trial {tid}/{total}: fitting full train for validation "
                             f"(model {model_num}/{len(unique_model_keys)})"
                         )
-                        full_vec = build_vectorizer(
-                            word_config=trial["word"],
-                            char_config=trial["char"],
-                            combination_config=trial["combination"],
-                            feature_selection_config=trial["feature_selection"],
-                        )
-                        X_all = full_vec.fit_transform(queries)
-                        X_val = full_vec.transform(val_eval_queries)
+                        X_all, X_val = active_val_matrices
                         full_clf = clf_cls(**trial["classifier_params"])
-                        full_clf.fit(X_all, labels.to_numpy())
+                        full_clf.fit(X_all, y_all_np)
                         vy_score = _positive_scores(full_clf, X_val)
                         vfallback = None if vy_score is not None else full_clf.predict(X_val)
                         val_pred_cache = (vy_score, vfallback)
@@ -1134,6 +1186,7 @@ def run_quick_test(config_path: Path | None = None) -> None:
         config_out.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
 
         if rows:
+            rows.sort(key=lambda r: r["trial_id"])
             with results_out.open("w", encoding="utf-8", newline="") as f:
                 writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
                 writer.writeheader()

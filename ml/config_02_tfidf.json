@@ -1,6 +1,6 @@
 {
   "dataset": {
-    "train_path": "data/Modified_SQL_Dataset.csv"
+    "train_path": "data/train.csv"
   },
   "split": {
     "n_splits": 5,
@@ -11,7 +11,7 @@
   "classifier": {
     "algorithm": "logistic_regression",
     "params": {
-      "C": [0.5, 1.0, 4.0, 10.0],
+      "C": [0.1, 0.5, 1.0, 4.0],
       "solver": ["liblinear"],
       "penalty": ["l1", "l2"],
       "l1_ratio": [null],
@@ -31,7 +31,7 @@
       "max_df": [1.0],
       "max_features": [50000],
       "binary": [false],
-      "sublinear_tf": [false, true]
+      "sublinear_tf": [true]
     },
     "char": {
       "enabled": [true],
@@ -40,7 +40,8 @@
       "min_df": [2],
       "max_df": [1.0],
       "max_features": [80000],
-      "binary": [false]
+      "binary": [false, true],
+      "sublinear_tf": [true]
     },
     "combination": {
       "word_weight": [1.0],
@@ -59,7 +60,7 @@
   },
   "validation": {
     "enabled": true,
-    "path": "data/val_sql_dataset.csv",
+    "path": "data/validation.csv",
     "unseen_only": true,
     "primary_metric": "f1",
     "threshold": [0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.6]

@@ -31,8 +31,10 @@ class _FakeSeries:
             self._data = data
 
         def __getitem__(self, idx):
-            if isinstance(idx, list):
-                return _FakeSeries([self._data[i] for i in idx])
+            if isinstance(idx, int):
+                return self._data[idx]
+            if hasattr(idx, "__iter__"):
+                return _FakeSeries([self._data[int(i)] for i in idx])
             return self._data[idx]
 
     class _StrAccessor:
@@ -55,6 +57,14 @@ class _FakeSeries:
 
     def __iter__(self):
         return iter(self._data)
+
+    def __getitem__(self, idx):
+        return self._data[idx]
+
+    def __array__(self, dtype=None, copy=None):
+        import numpy as np
+
+        return np.asarray(self._data, dtype=dtype)
 
     def isin(self, values):
         s = set(values)
@@ -85,6 +95,17 @@ class _FakeMask:
     def __init__(self, data):
         self._data = list(data)
 
+    def __len__(self):
+        return len(self._data)
+
+    def __iter__(self):
+        return iter(self._data)
+
+    def __array__(self, dtype=None, copy=None):
+        import numpy as np
+
+        return np.asarray(self._data, dtype=dtype)
+
     def sum(self):
         return sum(1 for x in self._data if x)
 
@@ -98,6 +119,11 @@ class _FakeArray:
 
     def __iter__(self):
         return iter(self._data)
+
+    def __array__(self, dtype=None, copy=None):
+        import numpy as np
+
+        return np.asarray(self._data, dtype=dtype)
 
     def __getitem__(self, key):
         if isinstance(key, _FakeMask):
@@ -114,8 +140,16 @@ class _FakeMatrix:
         self._rows = list(rows)
         self.shape = (len(self._rows), len(self._rows[0]) if self._rows else 0)
 
+    def __len__(self):
+        return len(self._rows)
+
     def __iter__(self):
         return iter(self._rows)
+
+    def __array__(self, dtype=None, copy=None):
+        import numpy as np
+
+        return np.asarray(self._rows, dtype=dtype)
 
 
 class _FakeDataFrame:
@@ -344,7 +378,7 @@ def _write_csv(path: Path, rows: list[tuple[str, int]]) -> Path:
 
 class TrainCliTest(unittest.TestCase):
     def test_example_config_is_valid_and_expands_cartesian_product(self):
-        cfg_path = ROOT / "ml" / "results" / "config.json.example"
+        cfg_path = ROOT / "ml" / "config.json.example"
         cfg = qt.load_and_validate_quick_test_config(cfg_path)
         trials = qt.expand_quick_test_trials(cfg)
         # 3 C * 2 solver * 1 max_iter * 2 class_weight * 2 threshold = 24
@@ -636,8 +670,8 @@ class TrainCliTest(unittest.TestCase):
             self.assertEqual(summary["split"]["fold"], 1)
             self.assertIsNotNone(summary["best_trial"])
 
-            # Verify vectorizer fitted only once per valid trial on fold train subset (16 rows, not 20)
-            self.assertEqual(len(created_vecs), 2)
+            # Verify vectorizer fitted only once across models sharing the same feature config (16 rows, not 20)
+            self.assertEqual(len(created_vecs), 1)
             for v in created_vecs:
                 self.assertEqual(len(v.fit_calls), 1)
                 self.assertEqual(len(v.fit_calls[0]), 16)
@@ -761,7 +795,6 @@ class TrainCliTest(unittest.TestCase):
             )
             with self.assertRaises(ValueError):
                 tm.run_training(train_csv, eval_csv, config_path=multi_cfg)
-
 
     def test_query_groups_normalizes_operator_spacing(self):
         cases = [

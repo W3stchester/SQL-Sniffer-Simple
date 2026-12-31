@@ -1,17 +1,23 @@
 {
-  "generated_at": "2026-12-31T17:38:03Z",
+  "generated_at": "2026-12-31T22:31:38Z",
   "sklearn_version": "1.8.0",
   "model": "LogisticRegression",
   "model_params": {
-    "C": 4.0,
+    "C": 0.1,
     "solver": "liblinear",
     "max_iter": 1000,
-    "class_weight": "balanced"
+    "class_weight": null,
+    "penalty": "l2",
+    "l1_ratio": null,
+    "tol": 0.0001,
+    "fit_intercept": true,
+    "dual": false,
+    "random_state": 42
   },
-  "threshold": 0.5,
+  "threshold": 0.15,
   "features": {
-    "n_features": 80650,
-    "vectorizer": "FeatureUnion(word 1-2 gram + char_wb 3-5 gram) -> VarianceThreshold"
+    "n_features": 108611,
+    "vectorizer": "FeatureUnion(word 1-2 gram + char_wb 2-5 gram) -> VarianceThreshold"
   },
   "datasets": {
     "train": {
@@ -25,13 +31,13 @@
     "overlap_note": "unseen-only excludes queries matching training after lowercasing, whitespace, and operator-spacing normalization"
   },
   "experiment_1": {
-    "accuracy": 99.53,
-    "precision": 99.52,
+    "accuracy": 99.5,
+    "precision": 99.43,
     "recall": 99.21,
-    "f1": 99.36,
+    "f1": 99.32,
     "confusion_matrix": {
-      "tn": 3897,
-      "fp": 11,
+      "tn": 3895,
+      "fp": 13,
       "fn": 18,
       "tp": 2258
     },
@@ -40,35 +46,35 @@
     "test_size": 6184
   },
   "experiment_2_full": {
-    "accuracy": 92.36,
-    "precision": 98.74,
-    "recall": 86.53,
-    "f1": 92.23,
+    "accuracy": 88.87,
+    "precision": 99.85,
+    "recall": 78.88,
+    "f1": 88.13,
     "confusion_matrix": {
-      "tn": 69715,
-      "fp": 860,
-      "fn": 10471,
-      "tp": 67278
+      "tn": 70483,
+      "fp": 92,
+      "fn": 16421,
+      "tp": 61328
     },
     "samples": 148324
   },
   "experiment_2_unseen": {
-    "accuracy": 89.39,
-    "precision": 98.14,
-    "recall": 81.21,
-    "f1": 88.87,
+    "accuracy": 84.55,
+    "precision": 99.82,
+    "recall": 70.51,
+    "f1": 82.64,
     "confusion_matrix": {
-      "tn": 50133,
-      "fp": 857,
-      "fn": 10450,
-      "tp": 45161
+      "tn": 50918,
+      "fp": 72,
+      "fn": 16398,
+      "tp": 39213
     },
     "samples": 106601
   },
   "headline": {
-    "accuracy": 89.39,
-    "precision": 98.14,
-    "recall": 81.21,
-    "f1": 88.87
+    "accuracy": 84.55,
+    "precision": 99.82,
+    "recall": 70.51,
+    "f1": 82.64
   }
 }
