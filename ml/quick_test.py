@@ -18,6 +18,7 @@ import csv
 import itertools
 import json
 import re
+import shutil
 import statistics
 import sys
 import time
@@ -107,6 +108,7 @@ def build_default_quick_test_config() -> dict[str, Any]:
                 "max_df": [DEFAULT_CHAR_CONFIG["max_df"]],
                 "max_features": [DEFAULT_CHAR_CONFIG["max_features"]],
                 "binary": [DEFAULT_CHAR_CONFIG["binary"]],
+                "sublinear_tf": [DEFAULT_CHAR_CONFIG["sublinear_tf"]],
             },
             "combination": {
                 "word_weight": [DEFAULT_COMBINATION_CONFIG["word_weight"]],
@@ -374,9 +376,10 @@ def load_and_validate_quick_test_config(config_path: Path | None) -> dict[str, A
     for v in char["max_features"]:
         if v is not None and (not _is_int(v) or v < 1):
             raise ValueError(f"features.char.max_features must be int >= 1 or null, got {v!r}.")
-    for v in char["binary"]:
-        if not _is_bool(v):
-            raise ValueError(f"features.char.binary values must be booleans, got {v!r}.")
+    for k in ("binary", "sublinear_tf"):
+        for v in char[k]:
+            if not _is_bool(v):
+                raise ValueError(f"features.char.{k} values must be booleans, got {v!r}.")
 
     for k in ("word_weight", "char_weight"):
         for v in combo[k]:
@@ -654,6 +657,137 @@ def _aggregate_fold_scores(
     return aggregated, stds
 
 
+def _format_duration(seconds: float | None) -> str:
+    if seconds is None or seconds < 0:
+        return "--:--"
+    total_sec = int(round(seconds))
+    mins, secs = divmod(total_sec, 60)
+    hours, mins = divmod(mins, 60)
+    if hours > 0:
+        return f"{hours}h {mins:02d}m"
+    if mins > 0:
+        return f"{mins}m {secs:02d}s"
+    return f"{secs}s"
+
+
+class _ProgressTracker:
+    """Lightweight CLI progress bar with live stage text (no external deps)."""
+
+    def __init__(self, total_trials: int, total_models: int, width: int = 22) -> None:
+        self.total = max(0, total_trials)
+        self.total_models = max(0, total_models)
+        self.width = width
+        self.done = 0
+        self.ok = 0
+        self.invalid = 0
+        self.failed = 0
+        self.models_fitted = 0
+        self.cache_hits = 0
+        self.stage = "initializing"
+        self.start_time = time.time()
+        self.trials_start_time: float | None = None
+        self.is_tty = bool(sys.stdout.isatty())
+        self._last_len = 0
+
+    def _bar(self, current: int, total: int) -> str:
+        if total <= 0:
+            return "[" + "#" * self.width + "]"
+        ratio = min(1.0, max(0.0, current / total))
+        filled = int(round(ratio * self.width))
+        return "[" + "█" * filled + "░" * (self.width - filled) + "]"
+
+    def _percent(self) -> int:
+        return int(round((self.done / self.total) * 100)) if self.total > 0 else 100
+
+    def _eta_seconds(self) -> float | None:
+        if self.trials_start_time is None:
+            return None
+        elapsed = time.time() - self.trials_start_time
+        rem_models = self.total_models - self.models_fitted
+        if self.models_fitted > 0 and rem_models > 0:
+            return (elapsed / self.models_fitted) * rem_models
+        if self.done > 0 and self.total > self.done:
+            return (elapsed / self.done) * (self.total - self.done)
+        if self.done >= self.total:
+            return 0.0
+        return None
+
+    def _status_line(self) -> str:
+        elapsed = _format_duration(time.time() - self.start_time)
+        eta = _format_duration(self._eta_seconds())
+        counts = f"ok={self.ok} inv={self.invalid} fail={self.failed}"
+        models = f"models={self.models_fitted}/{self.total_models}"
+        bar = self._bar(self.done, self.total)
+        line = (
+            f"{bar} {self._percent():3d}% ({self.done}/{self.total}) | "
+            f"{counts} | {models} | {elapsed} ETA {eta} | {self.stage}"
+        )
+        cols = shutil.get_terminal_size((120, 24)).columns
+        if len(line) >= cols:
+            line = line[: max(10, cols - 4)] + "..."
+        return line
+
+    def _clear_line(self) -> None:
+        if self.is_tty and self._last_len > 0:
+            sys.stdout.write("\r" + " " * self._last_len + "\r")
+            sys.stdout.flush()
+            self._last_len = 0
+
+    def _draw(self) -> None:
+        if not self.is_tty:
+            return
+        line = self._status_line()
+        pad = max(0, self._last_len - len(line))
+        sys.stdout.write("\r" + line + " " * pad)
+        sys.stdout.flush()
+        self._last_len = len(line)
+
+    def start_trials(self) -> None:
+        if self.trials_start_time is None:
+            self.trials_start_time = time.time()
+
+    def set_stage(self, stage: str, *, announce: bool = False) -> None:
+        self.stage = stage
+        if self.is_tty:
+            self._draw()
+        elif announce:
+            print(f"[stage] {stage}", flush=True)
+
+    def log(self, message: str) -> None:
+        if self.is_tty:
+            self._clear_line()
+            print(message, flush=True)
+            self._draw()
+        else:
+            print(message, flush=True)
+
+    def complete_trial(self, status: str, message: str) -> None:
+        self.done += 1
+        if status == "ok":
+            self.ok += 1
+        elif status == "invalid":
+            self.invalid += 1
+        else:
+            self.failed += 1
+        if self.is_tty:
+            self._clear_line()
+            print(message, flush=True)
+            if self.done < self.total:
+                self._draw()
+        else:
+            bar = self._bar(self.done, self.total)
+            eta = _format_duration(self._eta_seconds())
+            print(
+                f"{bar} {self._percent():3d}% {message} "
+                f"[ok={self.ok} inv={self.invalid} fail={self.failed} "
+                f"models={self.models_fitted}/{self.total_models} ETA {eta}]",
+                flush=True,
+            )
+
+    def finish(self) -> None:
+        self._clear_line()
+
+
 def run_quick_test(config_path: Path | None = None) -> None:
     cfg = load_and_validate_quick_test_config(config_path)
     train_path = _resolve_path(cfg["dataset"]["train_path"])
@@ -685,63 +819,6 @@ def run_quick_test(config_path: Path | None = None) -> None:
     results_out = out_dir / "results.csv"
     metrics_out = out_dir / "metrics.json"
 
-    t_start = time.time()
-    is_full_cv = split_cfg["fold"] == "all"
-    mode_label = (
-        f"full {split_cfg['n_splits']}-fold CV"
-        if is_full_cv
-        else f"single grouped fold {split_cfg['fold']}/{split_cfg['n_splits']}"
-    )
-    print(f"Quick Test starting: {total} trial(s) on {mode_label}")
-    print(f"  dataset: {train_path}")
-    if use_val:
-        print(f"  val set: {val_path} (unseen_only={val_cfg['unseen_only']})")
-    print(f"  output : {out_dir}")
-
-    train_df = load_dataset(train_path)
-    queries, labels = train_df["Query"], train_df["Label"]
-    folds = _selected_folds(
-        queries,
-        labels,
-        n_splits=split_cfg["n_splits"],
-        fold=split_cfg["fold"],
-        shuffle=split_cfg["shuffle"],
-        random_state=split_cfg["random_state"],
-    )
-    if len(folds) == 1:
-        _, tr0, te0 = folds[0]
-        print(f"  fold split: train={len(tr0):,}, test={len(te0):,}")
-    else:
-        print(f"  folds prepared: {len(folds)} grouped folds")
-
-    val_eval_queries = None
-    val_eval_labels = None
-    val_total_rows = 0
-    val_eval_rows = 0
-    if use_val and val_path is not None:
-        val_df = load_dataset(val_path)
-        val_total_rows = int(len(val_df))
-        if val_cfg["unseen_only"]:
-            train_groups = set(query_groups(queries))
-            mask = (~query_groups(val_df["Query"]).isin(train_groups)).to_numpy()
-            mask_vals = list(getattr(mask, "_data", mask))
-            keep_indices = [i for i, keep in enumerate(mask_vals) if keep]
-            if not keep_indices:
-                raise ValueError(
-                    "No unseen queries found in validation dataset relative to train dataset."
-                )
-            val_eval_queries = val_df["Query"].iloc[keep_indices]
-            val_eval_labels = val_df["Label"].iloc[keep_indices]
-        else:
-            val_eval_queries = val_df["Query"]
-            val_eval_labels = val_df["Label"]
-        val_eval_rows = int(len(val_eval_labels))
-        print(f"  val rows  : {val_eval_rows:,} evaluated (of {val_total_rows:,} total)")
-
-    # Cache fitted CV and full-train probabilities per model/feature config so
-    # threshold sweeps never refit the same model twice.
-    fit_cache: dict[str, tuple[list[tuple[Any, Any, Any]], int, tuple[Any, Any] | None]] = {}
-
     def _model_cache_key(trial: dict[str, Any]) -> str:
         return json.dumps(
             {
@@ -759,6 +836,26 @@ def run_quick_test(config_path: Path | None = None) -> None:
             return fallback_pred
         return [1 if float(s) >= thr else 0 for s in y_score]
 
+    unique_model_keys = {_model_cache_key(t) for t in trials if validate_trial(t) is None}
+    progress = _ProgressTracker(total_trials=total, total_models=len(unique_model_keys))
+
+    t_start = time.time()
+    progress.start_time = t_start
+    is_full_cv = split_cfg["fold"] == "all"
+    mode_label = (
+        f"full {split_cfg['n_splits']}-fold CV"
+        if is_full_cv
+        else f"single grouped fold {split_cfg['fold']}/{split_cfg['n_splits']}"
+    )
+    print(
+        f"Quick Test starting: {total} trial(s) ({len(unique_model_keys)} unique model(s)) "
+        f"on {mode_label}"
+    )
+    print(f"  dataset: {train_path}")
+    if use_val:
+        print(f"  val set: {val_path} (unseen_only={val_cfg['unseen_only']})")
+    print(f"  output : {out_dir}")
+
     rows: list[dict[str, Any]] = []
     succeeded = 0
     failed = 0
@@ -766,195 +863,283 @@ def run_quick_test(config_path: Path | None = None) -> None:
     best_score = float("-inf")
     ranking_metric = val_primary if use_val else primary_metric
 
-    for trial in trials:
-        tid = trial["trial_id"]
-        t0 = time.time()
-        validation_error = validate_trial(trial)
-        if validation_error is not None:
-            failed += 1
-            print(f"  [{tid}/{total}] INVALID | {validation_error}")
-            rows.append(
-                _flatten_trial_row(
-                    trial,
-                    status="invalid",
-                    error=validation_error,
-                    duration_sec=time.time() - t0,
-                    n_features=None,
-                    scores=None,
-                    metrics_std=None,
-                    val_scores=None,
-                    metrics_list=metrics_list,
-                    include_std=is_full_cv,
-                    include_val=use_val,
-                )
-            )
-            continue
+    try:
+        progress.set_stage("loading train dataset", announce=True)
+        train_df = load_dataset(train_path)
+        queries, labels = train_df["Query"], train_df["Label"]
 
-        try:
-            cache_key = _model_cache_key(trial)
-            if cache_key not in fit_cache:
-                cv_preds_cache: list[tuple[Any, Any, Any]] = []
-                fold_features: list[int] = []
-                for _, train_idx, test_idx in folds:
-                    q_train, y_train = queries.iloc[train_idx], labels.iloc[train_idx]
-                    q_test, y_test = queries.iloc[test_idx], labels.iloc[test_idx]
-                    vectorizer = build_vectorizer(
-                        word_config=trial["word"],
-                        char_config=trial["char"],
-                        combination_config=trial["combination"],
-                        feature_selection_config=trial["feature_selection"],
+        progress.set_stage(
+            f"preparing {split_cfg['n_splits']}-fold StratifiedGroupKFold split",
+            announce=True,
+        )
+        folds = _selected_folds(
+            queries,
+            labels,
+            n_splits=split_cfg["n_splits"],
+            fold=split_cfg["fold"],
+            shuffle=split_cfg["shuffle"],
+            random_state=split_cfg["random_state"],
+        )
+        if len(folds) == 1:
+            _, tr0, te0 = folds[0]
+            progress.log(f"  fold split: train={len(tr0):,}, test={len(te0):,}")
+        else:
+            progress.log(f"  folds prepared: {len(folds)} grouped folds")
+
+        val_eval_queries = None
+        val_eval_labels = None
+        val_total_rows = 0
+        val_eval_rows = 0
+        if use_val and val_path is not None:
+            progress.set_stage("loading validation dataset", announce=True)
+            val_df = load_dataset(val_path)
+            val_total_rows = int(len(val_df))
+            if val_cfg["unseen_only"]:
+                progress.set_stage(
+                    "filtering unseen validation queries (query_groups)", announce=True
+                )
+                train_groups = set(query_groups(queries))
+                mask = (~query_groups(val_df["Query"]).isin(train_groups)).to_numpy()
+                mask_vals = list(getattr(mask, "_data", mask))
+                keep_indices = [i for i, keep in enumerate(mask_vals) if keep]
+                if not keep_indices:
+                    raise ValueError(
+                        "No unseen queries found in validation dataset relative to train dataset."
                     )
-                    X_train = vectorizer.fit_transform(q_train)
-                    X_test = vectorizer.transform(q_test)
-                    fold_features.append(int(X_train.shape[1]))
+                val_eval_queries = val_df["Query"].iloc[keep_indices]
+                val_eval_labels = val_df["Label"].iloc[keep_indices]
+            else:
+                val_eval_queries = val_df["Query"]
+                val_eval_labels = val_df["Label"]
+            val_eval_rows = int(len(val_eval_labels))
+            progress.log(f"  val rows  : {val_eval_rows:,} evaluated (of {val_total_rows:,} total)")
 
-                    classifier = clf_cls(**trial["classifier_params"])
-                    classifier.fit(X_train, y_train)
-                    y_score = _positive_scores(classifier, X_test)
-                    fallback = None if y_score is not None else classifier.predict(X_test)
-                    cv_preds_cache.append((y_test, y_score, fallback))
+        # Cache fitted CV and full-train probabilities per model/feature config so
+        # threshold sweeps never refit the same model twice.
+        fit_cache: dict[str, tuple[list[tuple[Any, Any, Any]], int, tuple[Any, Any] | None]] = {}
+        progress.start_trials()
 
-                val_pred_cache: tuple[Any, Any] | None = None
-                if use_val and val_eval_queries is not None:
-                    full_vec = build_vectorizer(
-                        word_config=trial["word"],
-                        char_config=trial["char"],
-                        combination_config=trial["combination"],
-                        feature_selection_config=trial["feature_selection"],
+        for trial in trials:
+            tid = trial["trial_id"]
+            t0 = time.time()
+            progress.set_stage(f"trial {tid}/{total}: validating parameters")
+            validation_error = validate_trial(trial)
+            if validation_error is not None:
+                failed += 1
+                progress.complete_trial(
+                    "invalid", f"  [{tid}/{total}] INVALID | {validation_error}"
+                )
+                rows.append(
+                    _flatten_trial_row(
+                        trial,
+                        status="invalid",
+                        error=validation_error,
+                        duration_sec=time.time() - t0,
+                        n_features=None,
+                        scores=None,
+                        metrics_std=None,
+                        val_scores=None,
+                        metrics_list=metrics_list,
+                        include_std=is_full_cv,
+                        include_val=use_val,
                     )
-                    X_all = full_vec.fit_transform(queries)
-                    X_val = full_vec.transform(val_eval_queries)
-                    full_clf = clf_cls(**trial["classifier_params"])
-                    full_clf.fit(X_all, labels.to_numpy())
-                    vy_score = _positive_scores(full_clf, X_val)
-                    vfallback = None if vy_score is not None else full_clf.predict(X_val)
-                    val_pred_cache = (vy_score, vfallback)
-
-                fit_cache[cache_key] = (
-                    cv_preds_cache,
-                    round(statistics.mean(fold_features)),
-                    val_pred_cache,
                 )
+                continue
 
-            cv_preds_cache, avg_features, val_pred_cache = fit_cache[cache_key]
-            fold_scores = [
-                _scores(
-                    y_test,
-                    _apply_threshold(y_score, fallback, trial["threshold"]),
-                    y_score=y_score,
-                    metrics_list=metrics_list,
-                )
-                for y_test, y_score, fallback in cv_preds_cache
-            ]
-            scores, metrics_std = _aggregate_fold_scores(fold_scores, metrics_list)
+            try:
+                cache_key = _model_cache_key(trial)
+                used_cache = cache_key in fit_cache
+                if not used_cache:
+                    model_num = progress.models_fitted + 1
+                    cv_preds_cache: list[tuple[Any, Any, Any]] = []
+                    fold_features: list[int] = []
+                    for fold_pos, (_, train_idx, test_idx) in enumerate(folds, start=1):
+                        progress.set_stage(
+                            f"trial {tid}/{total}: fitting fold {fold_pos}/{len(folds)} "
+                            f"(model {model_num}/{len(unique_model_keys)})"
+                        )
+                        q_train, y_train = queries.iloc[train_idx], labels.iloc[train_idx]
+                        q_test, y_test = queries.iloc[test_idx], labels.iloc[test_idx]
+                        vectorizer = build_vectorizer(
+                            word_config=trial["word"],
+                            char_config=trial["char"],
+                            combination_config=trial["combination"],
+                            feature_selection_config=trial["feature_selection"],
+                        )
+                        X_train = vectorizer.fit_transform(q_train)
+                        X_test = vectorizer.transform(q_test)
+                        fold_features.append(int(X_train.shape[1]))
 
-            val_scores: dict[str, Any] | None = None
-            if use_val and val_pred_cache is not None and val_eval_labels is not None:
-                vy_score, vfallback = val_pred_cache
-                vthr = trial["val_threshold"]
-                val_scores = _scores(
-                    val_eval_labels,
-                    _apply_threshold(vy_score, vfallback, vthr),
-                    y_score=vy_score,
-                    metrics_list=metrics_list,
-                )
+                        classifier = clf_cls(**trial["classifier_params"])
+                        classifier.fit(X_train, y_train)
+                        y_score = _positive_scores(classifier, X_test)
+                        fallback = None if y_score is not None else classifier.predict(X_test)
+                        cv_preds_cache.append((y_test, y_score, fallback))
 
-            duration = time.time() - t0
-            succeeded += 1
+                    val_pred_cache: tuple[Any, Any] | None = None
+                    if use_val and val_eval_queries is not None:
+                        progress.set_stage(
+                            f"trial {tid}/{total}: fitting full train for validation "
+                            f"(model {model_num}/{len(unique_model_keys)})"
+                        )
+                        full_vec = build_vectorizer(
+                            word_config=trial["word"],
+                            char_config=trial["char"],
+                            combination_config=trial["combination"],
+                            feature_selection_config=trial["feature_selection"],
+                        )
+                        X_all = full_vec.fit_transform(queries)
+                        X_val = full_vec.transform(val_eval_queries)
+                        full_clf = clf_cls(**trial["classifier_params"])
+                        full_clf.fit(X_all, labels.to_numpy())
+                        vy_score = _positive_scores(full_clf, X_val)
+                        vfallback = None if vy_score is not None else full_clf.predict(X_val)
+                        val_pred_cache = (vy_score, vfallback)
 
-            primary_val = scores.get(primary_metric)
-            std_val = metrics_std.get(primary_metric)
-            p_str = f"{primary_val:.2f}%" if isinstance(primary_val, (int, float)) else "n/a"
-            if is_full_cv and isinstance(std_val, (int, float)):
-                p_str += f" ± {std_val:.2f}"
-            val_msg = ""
-            if use_val and val_scores is not None:
-                vv = val_scores.get(val_primary)
-                vv_str = f"{vv:.2f}%" if isinstance(vv, (int, float)) else "n/a"
-                val_msg = f" | val_{val_primary}={vv_str} (val_thr={trial['val_threshold']})"
-            print(
-                f"  [{tid}/{total}] OK      | {primary_metric}={p_str} | "
-                f"thr={trial['threshold']}{val_msg} | features={avg_features:,} | {duration:.2f}s"
-            )
+                    fit_cache[cache_key] = (
+                        cv_preds_cache,
+                        round(statistics.mean(fold_features)),
+                        val_pred_cache,
+                    )
+                    progress.models_fitted += 1
+                else:
+                    progress.cache_hits += 1
+                    progress.set_stage(
+                        f"trial {tid}/{total}: scoring cached model (thr={trial['threshold']})"
+                    )
 
-            rows.append(
-                _flatten_trial_row(
-                    trial,
-                    status="ok",
-                    error="",
-                    duration_sec=duration,
-                    n_features=avg_features,
-                    scores=scores,
-                    metrics_std=metrics_std if is_full_cv else None,
-                    val_scores=val_scores,
-                    metrics_list=metrics_list,
-                    include_std=is_full_cv,
-                    include_val=use_val,
-                )
-            )
+                cv_preds_cache, avg_features, val_pred_cache = fit_cache[cache_key]
+                fold_scores = [
+                    _scores(
+                        y_test,
+                        _apply_threshold(y_score, fallback, trial["threshold"]),
+                        y_score=y_score,
+                        metrics_list=metrics_list,
+                    )
+                    for y_test, y_score, fallback in cv_preds_cache
+                ]
+                scores, metrics_std = _aggregate_fold_scores(fold_scores, metrics_list)
 
-            rank_value = (
-                val_scores.get(ranking_metric) if (use_val and val_scores is not None) else primary_val
-            )
-            if isinstance(rank_value, (int, float)) and rank_value > best_score:
-                best_score = float(rank_value)
-                best_record = {
-                    "trial_id": tid,
-                    "ranked_on": "validation" if use_val else "cv",
-                    "primary_metric": ranking_metric,
-                    "primary_score": rank_value,
-                    "n_features": avg_features,
-                    "duration_sec": round(duration, 3),
-                    "vectorizer": describe_vectorizer(
-                        word_config=trial["word"],
-                        char_config=trial["char"],
-                        feature_selection_config=trial["feature_selection"],
-                    ),
-                    "params": {
-                        "classifier": {"algorithm": algorithm, "params": trial["classifier_params"]},
-                        "features": {
-                            "word": trial["word"],
-                            "char": trial["char"],
-                            "combination": trial["combination"],
-                        },
-                        "feature_selection": trial["feature_selection"],
-                        "evaluation": {"threshold": trial["threshold"]},
-                    },
-                    "metrics": scores,
-                }
-                if is_full_cv:
-                    best_record["metrics_std"] = metrics_std
+                val_scores: dict[str, Any] | None = None
+                if use_val and val_pred_cache is not None and val_eval_labels is not None:
+                    vy_score, vfallback = val_pred_cache
+                    vthr = trial["val_threshold"]
+                    val_scores = _scores(
+                        val_eval_labels,
+                        _apply_threshold(vy_score, vfallback, vthr),
+                        y_score=vy_score,
+                        metrics_list=metrics_list,
+                    )
+
+                duration = time.time() - t0
+                succeeded += 1
+
+                primary_val = scores.get(primary_metric)
+                std_val = metrics_std.get(primary_metric)
+                p_str = f"{primary_val:.2f}%" if isinstance(primary_val, (int, float)) else "n/a"
+                if is_full_cv and isinstance(std_val, (int, float)):
+                    p_str += f" ± {std_val:.2f}"
+                val_msg = ""
                 if use_val and val_scores is not None:
-                    best_record["params"]["validation"] = {"threshold": trial["val_threshold"]}
-                    best_record["validation_metrics"] = val_scores
-        except Exception as exc:
-            duration = time.time() - t0
-            failed += 1
-            err_msg = f"{type(exc).__name__}: {exc}"
-            print(f"  [{tid}/{total}] FAILED  | {err_msg}")
-            rows.append(
-                _flatten_trial_row(
-                    trial,
-                    status="failed",
-                    error=err_msg,
-                    duration_sec=duration,
-                    n_features=None,
-                    scores=None,
-                    metrics_std=None,
-                    val_scores=None,
-                    metrics_list=metrics_list,
-                    include_std=is_full_cv,
-                    include_val=use_val,
+                    vv = val_scores.get(val_primary)
+                    vv_str = f"{vv:.2f}%" if isinstance(vv, (int, float)) else "n/a"
+                    val_msg = f" | val_{val_primary}={vv_str} (val_thr={trial['val_threshold']})"
+                cache_tag = " [cached]" if used_cache else ""
+                progress.complete_trial(
+                    "ok",
+                    f"  [{tid}/{total}] OK      | {primary_metric}={p_str} | "
+                    f"thr={trial['threshold']}{val_msg} | features={avg_features:,} | "
+                    f"{duration:.2f}s{cache_tag}",
                 )
-            )
 
-    config_out.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+                rows.append(
+                    _flatten_trial_row(
+                        trial,
+                        status="ok",
+                        error="",
+                        duration_sec=duration,
+                        n_features=avg_features,
+                        scores=scores,
+                        metrics_std=metrics_std if is_full_cv else None,
+                        val_scores=val_scores,
+                        metrics_list=metrics_list,
+                        include_std=is_full_cv,
+                        include_val=use_val,
+                    )
+                )
 
-    if rows:
-        with results_out.open("w", encoding="utf-8", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
-            writer.writeheader()
-            writer.writerows(rows)
+                rank_value = (
+                    val_scores.get(ranking_metric)
+                    if (use_val and val_scores is not None)
+                    else primary_val
+                )
+                if isinstance(rank_value, (int, float)) and rank_value > best_score:
+                    best_score = float(rank_value)
+                    best_record = {
+                        "trial_id": tid,
+                        "ranked_on": "validation" if use_val else "cv",
+                        "primary_metric": ranking_metric,
+                        "primary_score": rank_value,
+                        "n_features": avg_features,
+                        "duration_sec": round(duration, 3),
+                        "vectorizer": describe_vectorizer(
+                            word_config=trial["word"],
+                            char_config=trial["char"],
+                            feature_selection_config=trial["feature_selection"],
+                        ),
+                        "params": {
+                            "classifier": {
+                                "algorithm": algorithm,
+                                "params": trial["classifier_params"],
+                            },
+                            "features": {
+                                "word": trial["word"],
+                                "char": trial["char"],
+                                "combination": trial["combination"],
+                            },
+                            "feature_selection": trial["feature_selection"],
+                            "evaluation": {"threshold": trial["threshold"]},
+                        },
+                        "metrics": scores,
+                    }
+                    if is_full_cv:
+                        best_record["metrics_std"] = metrics_std
+                    if use_val and val_scores is not None:
+                        best_record["params"]["validation"] = {
+                            "threshold": trial["val_threshold"]
+                        }
+                        best_record["validation_metrics"] = val_scores
+            except Exception as exc:
+                duration = time.time() - t0
+                failed += 1
+                err_msg = f"{type(exc).__name__}: {exc}"
+                progress.complete_trial("failed", f"  [{tid}/{total}] FAILED  | {err_msg}")
+                rows.append(
+                    _flatten_trial_row(
+                        trial,
+                        status="failed",
+                        error=err_msg,
+                        duration_sec=duration,
+                        n_features=None,
+                        scores=None,
+                        metrics_std=None,
+                        val_scores=None,
+                        metrics_list=metrics_list,
+                        include_std=is_full_cv,
+                        include_val=use_val,
+                    )
+                )
+
+        progress.set_stage("saving config.json, results.csv, and metrics.json", announce=True)
+        config_out.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+
+        if rows:
+            with results_out.open("w", encoding="utf-8", newline="") as f:
+                writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
+                writer.writeheader()
+                writer.writerows(rows)
+    finally:
+        progress.finish()
 
     total_duration = round(time.time() - t_start, 3)
     split_summary: dict[str, Any] = {

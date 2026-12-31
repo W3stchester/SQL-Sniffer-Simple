@@ -912,6 +912,145 @@ class TrainCliTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     qt.run_quick_test(overlap_cfg)
 
+    def test_char_sublinear_tf_and_validation(self):
+        self.assertIn("char_wb-tfidf 3-5 gram", prep.describe_vectorizer(char_config={"sublinear_tf": True}))
+        self.assertIn("word-tfidf 1-2 gram", prep.describe_vectorizer(word_config={"sublinear_tf": True}))
+        self.assertNotIn("tfidf", prep.describe_vectorizer())
+
+        if _USING_STUBS:
+            tf_mod = sys.modules["sklearn.feature_extraction.text"]
+            with mock.patch.object(prep, "TfidfVectorizer", wraps=tf_mod.TfidfVectorizer) as tfidf_mock, \
+                 mock.patch.object(prep, "CountVectorizer", wraps=tf_mod.CountVectorizer) as count_mock:
+                prep.build_vectorizer(word_config={"sublinear_tf": True}, char_config={"sublinear_tf": True})
+                self.assertEqual(tfidf_mock.call_count, 2)
+                self.assertEqual(count_mock.call_count, 0)
+                for call in tfidf_mock.call_args_list:
+                    self.assertTrue(call.kwargs["sublinear_tf"])
+
+            with mock.patch.object(prep, "TfidfVectorizer", wraps=tf_mod.TfidfVectorizer) as tfidf_mock, \
+                 mock.patch.object(prep, "CountVectorizer", wraps=tf_mod.CountVectorizer) as count_mock:
+                prep.build_vectorizer()
+                self.assertEqual(tfidf_mock.call_count, 0)
+                self.assertEqual(count_mock.call_count, 2)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = Path(tmp) / "bad_char_tf.json"
+            bad.write_text(json.dumps({"features": {"char": {"sublinear_tf": "yes"}}}), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                qt.load_and_validate_quick_test_config(bad)
+
+    def test_evaluate_only_reads_threshold_and_operator_spacing_unseen(self):
+        class _MidProbNoFitClassifier(_StrictNoFitClassifier):
+            def predict(self, X):
+                raise AssertionError("run_evaluate_only should use predict_proba + threshold, not model.predict!")
+
+            def predict_proba(self, X):
+                # Borderline score 0.40 for "'" queries: >= 0.35 -> 1, < 0.50 -> 0
+                return _FakeArray([[0.60, 0.40] if row[0] > 0 else [0.95, 0.05] for row in X])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            artifacts = root / "artifacts"
+            results = root / "results"
+            artifacts.mkdir()
+            results.mkdir()
+
+            train_csv = _write_csv(root / "train.csv", [("normal one", 0), ("' OR 1=1", 1)] * 5)
+            eval_csv = _write_csv(
+                root / "eval.csv",
+                [
+                    ("' OR 1 = 1", 1),          # operator-spacing overlap -> excluded from unseen
+                    ("new benign", 0),          # unseen benign
+                    ("' UNION SELECT 2", 1),    # unseen attack (score 0.40 >= 0.35 -> TP)
+                ],
+            )
+            model_path = artifacts / "ML_model.pkl"
+            vec_path = artifacts / "vectorizer.joblib"
+            metrics_path = artifacts / "metrics.json"
+            model_path.write_text("m", encoding="utf-8")
+            vec_path.write_text("v", encoding="utf-8")
+            metrics_path.write_text(
+                json.dumps(
+                    {
+                        "generated_at": "2026-01-01T00:00:00Z",
+                        "sklearn_version": "1.8.0",
+                        "model": "LogisticRegression",
+                        "threshold": 0.35,
+                        "datasets": {"train": {"file": "train.csv", "path": str(train_csv), "rows": 10}},
+                        "experiment_1": {"accuracy": 99.0},
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            with mock.patch.object(tm, "MODEL_PATH", model_path), \
+                 mock.patch.object(tm, "VECTORIZER_PATH", vec_path), \
+                 mock.patch.object(tm, "METRICS_PATH", metrics_path), \
+                 mock.patch.object(tm, "RESULTS_DIR", results), \
+                 mock.patch.object(tm, "load_dataset", side_effect=_fake_load_csv), \
+                 mock.patch.object(tm.joblib, "load", side_effect=[_MidProbNoFitClassifier(), _StrictNoFitVectorizer()]):
+                tm.run_evaluate_only(eval_csv)
+
+            out_metrics = json.loads((next(results.glob("test*")) / "metrics.json").read_text(encoding="utf-8"))
+            self.assertEqual(out_metrics["threshold"], 0.35)
+            self.assertEqual(out_metrics["experiment_2_full"]["samples"], 3)
+            self.assertEqual(out_metrics["experiment_2_unseen"]["samples"], 2)
+            self.assertEqual(out_metrics["experiment_2_unseen"]["confusion_matrix"]["tp"], 1)
+            self.assertEqual(out_metrics["experiment_2_unseen"]["confusion_matrix"]["fn"], 0)
+            self.assertIn("operator-spacing", out_metrics["datasets"]["overlap_note"])
+
+    def test_backend_detection_threshold_from_metrics(self):
+        det = importlib.import_module("backend.detection")
+        with tempfile.TemporaryDirectory() as tmp:
+            metrics_path = Path(tmp) / "metrics.json"
+            with mock.patch.object(det, "METRICS_PATH", metrics_path), \
+                 mock.patch.object(det, "_attack_scores", return_value=[0.40]):
+                # Missing metrics.json -> fallback 0.5 -> 0.40 is Normal
+                det.reload_threshold()
+                self.assertEqual(det.get_threshold(), 0.5)
+                res_default = det.detect("test")
+                self.assertEqual(res_default["prediction"], 0)
+                self.assertEqual(res_default["verdict"], "Normal")
+
+                # metrics.json sets threshold 0.35 -> 0.40 is Suspicious
+                metrics_path.write_text(json.dumps({"threshold": 0.35}), encoding="utf-8")
+                det.reload_threshold()
+                self.assertEqual(det.get_threshold(), 0.35)
+                res_custom = det.detect("test")
+                self.assertEqual(res_custom["prediction"], 1)
+                self.assertEqual(res_custom["verdict"], "Suspicious")
+
+                # Invalid threshold falls back to 0.5
+                metrics_path.write_text(json.dumps({"threshold": 1.5}), encoding="utf-8")
+                det.reload_threshold()
+                self.assertEqual(det.get_threshold(), 0.5)
+            det.reload_threshold()
+
+    def test_quick_test_progress_bar_and_duration(self):
+        import io
+
+        self.assertEqual(qt._format_duration(None), "--:--")
+        self.assertEqual(qt._format_duration(12.4), "12s")
+        self.assertEqual(qt._format_duration(135), "2m 15s")
+        self.assertEqual(qt._format_duration(3720), "1h 02m")
+
+        buf = io.StringIO()
+        buf.isatty = lambda: True  # type: ignore[method-assign]
+        with mock.patch.object(sys, "stdout", buf):
+            tracker = qt._ProgressTracker(total_trials=2, total_models=1, width=10)
+            tracker.start_trials()
+            tracker.set_stage("trial 1/2: fitting fold 1/1 (model 1/1)")
+            tracker.models_fitted = 1
+            tracker.complete_trial("ok", "  [1/2] OK")
+            tracker.set_stage("trial 2/2: scoring cached model (thr=0.5)")
+            tracker.complete_trial("ok", "  [2/2] OK [cached]")
+            tracker.finish()
+        out = buf.getvalue()
+        self.assertIn("fitting fold 1/1", out)
+        self.assertIn("50% (1/2)", out)
+        self.assertIn("models=1/1", out)
+        self.assertIn("█", out)
+
 
 if __name__ == "__main__":
     unittest.main()

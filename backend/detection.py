@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 import sys
 from functools import lru_cache
@@ -8,11 +9,10 @@ from pathlib import Path
 import joblib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from config import MODEL_PATH, VECTORIZER_PATH  # noqa: E402
+from config import METRICS_PATH, MODEL_PATH, VECTORIZER_PATH  # noqa: E402
 
-# Verdict threshold on P(malicious). 0.5 is the natural LR boundary and was
-# validated to catch all canonical attacks while keeping precision ~98.5%.
-THRESHOLD = 0.5
+# Fallback verdict threshold on P(malicious) when metrics.json does not specify one.
+DEFAULT_THRESHOLD = 0.5
 
 _ATTACK_PATTERNS: list[tuple[str, re.Pattern]] = [
     ("Tautology / Auth Bypass", re.compile(r"(\bor\b|\band\b)\s+['\"]?\d+['\"]?\s*=\s*['\"]?\d+", re.I)),
@@ -37,6 +37,29 @@ def _load():
     model = joblib.load(MODEL_PATH)
     vectorizer = joblib.load(VECTORIZER_PATH)
     return model, vectorizer
+
+
+@lru_cache(maxsize=1)
+def _load_threshold() -> float:
+    if not METRICS_PATH.exists():
+        return DEFAULT_THRESHOLD
+    try:
+        data = json.loads(METRICS_PATH.read_text(encoding="utf-8"))
+        raw = data.get("threshold") if isinstance(data, dict) else None
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool) and 0.0 < float(raw) < 1.0:
+            return float(raw)
+    except (OSError, ValueError):
+        pass
+    return DEFAULT_THRESHOLD
+
+
+def get_threshold() -> float:
+    return _load_threshold()
+
+
+def reload_threshold() -> float:
+    _load_threshold.cache_clear()
+    return _load_threshold()
 
 
 def model_loaded() -> bool:
@@ -67,7 +90,7 @@ def detect(query: str) -> dict:
     """
     query = "" if query is None else str(query)
     proba = float(_attack_scores([query])[0])
-    prediction = int(proba >= THRESHOLD)
+    prediction = int(proba >= get_threshold())
     return {
         "query": query,
         "prediction": prediction,

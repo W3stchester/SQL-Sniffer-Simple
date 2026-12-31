@@ -40,7 +40,8 @@
       "min_df": [3], // int >= 1 or float in (0, 1] (e.g. 2, 3, 5, 0.001)
       "max_df": [1.0], // int >= 1 or float in (0, 1] (e.g. 0.85, 0.95, 1.0)
       "max_features": [60000], // int >= 1 | null (e.g. 30000, 60000, null)
-      "binary": [false] // false | true
+      "binary": [false], // false | true
+      "sublinear_tf": [false] // false | true (true switches char branch to TfidfVectorizer)
     },
     "combination": {
       "word_weight": [1.0], // positive number (e.g. 0.5, 1.0, 2.0)

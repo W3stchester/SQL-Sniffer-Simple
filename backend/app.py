@@ -108,6 +108,7 @@ def reset():
     global _metrics_cache
     cleared = database.clear_events()
     _metrics_cache = _load_metrics()
+    detection.reload_threshold()
     return jsonify(status="ok", cleared=cleared)
 
 

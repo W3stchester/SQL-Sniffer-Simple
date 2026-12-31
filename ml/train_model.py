@@ -244,6 +244,14 @@ def _locate_reference_train(base_metrics: dict[str, Any] | None) -> Path | None:
     return TRAIN_DATASET if TRAIN_DATASET.is_file() else None
 
 
+def _read_threshold(metrics: dict[str, Any] | None, default: float = 0.5) -> float:
+    if isinstance(metrics, dict):
+        raw = metrics.get("threshold")
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool) and 0.0 < float(raw) < 1.0:
+            return float(raw)
+    return default
+
+
 def run_evaluate_only(eval_path: Path) -> None:
     for p, label in ((MODEL_PATH, "model"), (VECTORIZER_PATH, "vectorizer"), (eval_path, "evaluation CSV")):
         if not p.is_file():
@@ -252,15 +260,16 @@ def run_evaluate_only(eval_path: Path) -> None:
     t0 = time.time()
     model, vectorizer = joblib.load(MODEL_PATH), joblib.load(VECTORIZER_PATH)
     base_metrics = json.loads(METRICS_PATH.read_text(encoding="utf-8")) if METRICS_PATH.is_file() else None
+    threshold = _read_threshold(base_metrics)
 
     eval_df = load_dataset(eval_path)
     Xe, ye = vectorizer.transform(eval_df["Query"]), eval_df["Label"].to_numpy()
-    pred_full = model.predict(Xe)
+    pred_full, _ = _predict_with_threshold(model, Xe, threshold)
     exp2_full = _scores(ye, pred_full)
-    _print_block(f"Evaluate-only: full {eval_path.name}", exp2_full)
+    _print_block(f"Evaluate-only: full {eval_path.name} (threshold={threshold})", exp2_full)
 
     exp2_unseen, overlap_note = _compute_unseen_scores(eval_df, ye, pred_full, _locate_reference_train(base_metrics))
-    _print_block("Evaluate-only: UNSEEN-only", exp2_unseen)
+    _print_block(f"Evaluate-only: UNSEEN-only (threshold={threshold})", exp2_unseen)
 
     metrics = copy.deepcopy(base_metrics) if base_metrics is not None else {
         "sklearn_version": sklearn.__version__, "model": type(model).__name__,
@@ -270,6 +279,7 @@ def run_evaluate_only(eval_path: Path) -> None:
         "experiment_1": {"status": "unavailable", "reason": "base metrics.json not found"},
     }
     metrics["generated_at"] = _utc_now_iso()
+    metrics["threshold"] = threshold
     metrics.setdefault("datasets", {})["eval"] = {"file": eval_path.name, "path": str(eval_path), "rows": int(len(eval_df))}
     metrics["datasets"]["overlap_note"] = overlap_note
     metrics.update(experiment_2_full=exp2_full, experiment_2_unseen=exp2_unseen,

@@ -29,6 +29,7 @@ DEFAULT_CHAR_CONFIG: dict[str, Any] = {
     "max_df": 1.0,
     "max_features": 60_000,
     "binary": False,
+    "sublinear_tf": False,
 }
 
 DEFAULT_COMBINATION_CONFIG: dict[str, Any] = {
@@ -85,15 +86,20 @@ def _build_word_vectorizer(cfg: dict[str, Any]):
 
 
 def _build_char_vectorizer(cfg: dict[str, Any]):
-    return CountVectorizer(
-        lowercase=True,
-        analyzer=cfg["analyzer"],
-        ngram_range=tuple(cfg["ngram_range"]),
-        min_df=cfg["min_df"],
-        max_df=cfg["max_df"],
-        max_features=cfg["max_features"],
-        binary=bool(cfg["binary"]),
-    )
+    params = {
+        "lowercase": True,
+        "analyzer": cfg["analyzer"],
+        "ngram_range": tuple(cfg["ngram_range"]),
+        "min_df": cfg["min_df"],
+        "max_df": cfg["max_df"],
+        "max_features": cfg["max_features"],
+        "binary": bool(cfg["binary"]),
+    }
+    # CountVectorizer does not support sublinear_tf; switch to TfidfVectorizer only when enabled
+    # so the default pipeline remains byte-for-byte faithful to CountVectorizer.
+    if cfg.get("sublinear_tf"):
+        return TfidfVectorizer(**params, sublinear_tf=True)
+    return CountVectorizer(**params)
 
 
 def _build_feature_selector(cfg: dict[str, Any]):
@@ -165,7 +171,8 @@ def describe_vectorizer(
         parts.append(f"{kind} {lo}-{hi} gram")
     if char_cfg.get("enabled", True):
         lo, hi = char_cfg["ngram_range"]
-        parts.append(f"{char_cfg['analyzer']} {lo}-{hi} gram")
+        kind = f"{char_cfg['analyzer']}-tfidf" if char_cfg.get("sublinear_tf") else char_cfg["analyzer"]
+        parts.append(f"{kind} {lo}-{hi} gram")
 
     desc = f"FeatureUnion({' + '.join(parts)})"
     if fs_cfg.get("enabled", True):
