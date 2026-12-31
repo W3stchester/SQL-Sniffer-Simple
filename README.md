@@ -98,7 +98,6 @@ python ml/quick_test.py --config ml/results/config.json.example
 
 # Evaluate saved artifacts without retraining (writes to ml/results/testYYYYMMDD_HHMMSS/)
 python ml/train_model.py --evaluate-only --eval-dataset "path/to/new_dataset.csv"
-python ml/train_model.py --evaluate-only --eval-dataset "path/to/new_dataset.csv" --eval-output "path/to/metrics.json"
 ```
 
 ### 5. Tests

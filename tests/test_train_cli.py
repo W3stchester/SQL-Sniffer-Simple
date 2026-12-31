@@ -500,21 +500,25 @@ class TrainCliTest(unittest.TestCase):
             self.assertEqual(out_metrics["experiment_2_unseen"]["samples"], 3)
             self.assertEqual(out_metrics["datasets"]["eval"]["path"], str(eval_csv))
 
-            # Explicit --eval-output + missing reference training CSV -> unavailable unseen (no fake values)
-            custom_out = root / "custom" / "nested" / "eval.json"
+            # Missing reference training CSV -> unavailable unseen (no fake values), still saved under results/test*
+            results2 = root / "results_missing_ref"
+            results2.mkdir()
             base_missing_train = dict(base_metrics)
             base_missing_train["datasets"] = {"train": {"file": "missing_train.csv", "rows": 10}}
             metrics_path.write_text(json.dumps(base_missing_train), encoding="utf-8")
             with mock.patch.object(tm, "MODEL_PATH", model_path), \
                  mock.patch.object(tm, "VECTORIZER_PATH", vec_path), \
                  mock.patch.object(tm, "METRICS_PATH", metrics_path), \
+                 mock.patch.object(tm, "RESULTS_DIR", results2), \
                  mock.patch.object(tm, "DATA_DIR", root / "empty_data"), \
                  mock.patch.object(tm, "TRAIN_DATASET", root / "empty_data" / "missing.csv"), \
                  mock.patch.object(tm, "load_dataset", side_effect=_fake_load_csv), \
                  mock.patch.object(tm.joblib, "load", side_effect=[strict_model, strict_vec]):
-                tm.run_evaluate_only(eval_csv, eval_output=custom_out)
+                tm.run_evaluate_only(eval_csv)
 
-            out2 = json.loads(custom_out.read_text(encoding="utf-8"))
+            test_dirs2 = list(results2.glob("test*"))
+            self.assertEqual(len(test_dirs2), 1)
+            out2 = json.loads((test_dirs2[0] / "metrics.json").read_text(encoding="utf-8"))
             self.assertEqual(out2["experiment_2_unseen"]["status"], "unavailable")
             self.assertEqual(out2["headline"]["accuracy"], out2["experiment_2_full"]["accuracy"])
 
@@ -749,6 +753,22 @@ class TrainCliTest(unittest.TestCase):
             )
             with self.assertRaises(ValueError):
                 tm.run_training(train_csv, eval_csv, config_path=multi_cfg)
+
+
+    def test_query_groups_normalizes_operator_spacing(self):
+        cases = [
+            ("1=1", "1 = 1"),
+            ("1!=2", "1 != 2"),
+            ("1<=2", "1 <= 2"),
+            ("1;--", "1 ; --"),
+            ("SLEEP(5)", "sleep ( 5 )"),
+            ("a/*x*/b", "a /* x */ b"),
+            ("  ' OR  1=1--  ", "' or 1 = 1 --"),
+        ]
+        for a, b in cases:
+            with self.subTest(a=a, b=b):
+                res = list(tm.query_groups(_FakeSeries([a, b])))
+                self.assertEqual(res[0], res[1])
 
 
 if __name__ == "__main__":

@@ -302,11 +302,10 @@ Additional CLI modes:
   on a single grouped fold (or full CV when `split.fold == "all"`) without
   touching `ml/artifacts/` or saving experimental models. Outputs `config.json`,
   `results.csv`, and `metrics.json` to `ml/results/qtYYYYMMDD_HHMMSS/`.
-- `--evaluate-only [--eval-dataset PATH] [--eval-output PATH]` — loads saved
+- `--evaluate-only [--eval-dataset PATH]` — loads saved
   artifacts without calling `fit`/`fit_transform` and writes a compatible
-  `metrics.json` to `ml/results/testYYYYMMDD_HHMMSS/metrics.json` (or
-  `--eval-output`). Missing reference data is marked `status: "unavailable"`
-  rather than fabricating metrics.
+  `metrics.json` to `ml/results/testYYYYMMDD_HHMMSS/metrics.json`. Missing
+  reference data is marked `status: "unavailable"` rather than fabricating metrics.
 
 ### How the artifacts are consumed
 - **`backend/detection.py`** loads `ML_model.pkl` + `vectorizer.joblib`

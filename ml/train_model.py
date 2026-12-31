@@ -4,7 +4,7 @@ Train and evaluate the SQL-Sniffer logistic-regression detector.
 Usage:
     python ml/train_model.py [--eval-dataset PATH] [--config PATH]
     python ml/train_model.py --train-dataset PATH [--eval-dataset PATH] [--config PATH]
-    python ml/train_model.py --evaluate-only [--eval-dataset PATH] [--eval-output PATH]
+    python ml/train_model.py --evaluate-only [--eval-dataset PATH]
 """
 from __future__ import annotations
 
@@ -50,8 +50,17 @@ def _utc_now_iso() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
+_OP_SPACING_RE = r"\s*(--|/\*|\*/|!=|<>|<=|>=|[=<>(),;+\-*/])\s*"
+
+
 def query_groups(queries):
-    return queries.str.lower().str.strip().str.replace(r"\s+", " ", regex=True)
+    return (
+        queries.str.lower()
+        .str.strip()
+        .str.replace(_OP_SPACING_RE, r" \1 ", regex=True)
+        .str.replace(r"\s+", " ", regex=True)
+        .str.strip()
+    )
 
 
 def _positive_scores(classifier, features):
@@ -148,7 +157,7 @@ def _compute_unseen_scores(eval_df, ye, pred_full, train_path: Path | None) -> t
         pred_unseen = [p for p, keep in zip(pred_full, getattr(mask, "_data", mask)) if keep]
     else:
         pred_unseen = pred_full[mask]
-    return _scores(ye[mask], pred_unseen), "unseen-only excludes normalized queries present in training"
+    return _scores(ye[mask], pred_unseen), "unseen-only excludes queries matching training after lowercasing, whitespace, and operator-spacing normalization"
 
 
 def _load_optional_config(config_path: Path) -> dict[str, Any]:
@@ -218,7 +227,10 @@ def run_training(train_path: Path, eval_path: Path, *, custom_train: bool = Fals
         "headline": _headline_from_scores(exp2_unseen, exp2_full),
     }
     metrics_out.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
-    print(f"\nSaved -> {model_out}, {vec_out}, {metrics_out} ({time.time() - t0:.1f}s)")
+    print(f"\nSaved outputs to {out_dir} ({time.time() - t0:.1f}s):")
+    print(f"  model      -> {model_out}")
+    print(f"  vectorizer -> {vec_out}")
+    print(f"  metrics    -> {metrics_out}")
 
 
 def _locate_reference_train(base_metrics: dict[str, Any] | None) -> Path | None:
@@ -232,7 +244,7 @@ def _locate_reference_train(base_metrics: dict[str, Any] | None) -> Path | None:
     return TRAIN_DATASET if TRAIN_DATASET.is_file() else None
 
 
-def run_evaluate_only(eval_path: Path, eval_output: Path | None = None) -> None:
+def run_evaluate_only(eval_path: Path) -> None:
     for p, label in ((MODEL_PATH, "model"), (VECTORIZER_PATH, "vectorizer"), (eval_path, "evaluation CSV")):
         if not p.is_file():
             raise FileNotFoundError(f"Saved {label} not found: {p}")
@@ -263,10 +275,12 @@ def run_evaluate_only(eval_path: Path, eval_output: Path | None = None) -> None:
     metrics.update(experiment_2_full=exp2_full, experiment_2_unseen=exp2_unseen,
                    headline=_headline_from_scores(exp2_unseen, exp2_full))
 
-    out_path = eval_output if eval_output is not None else RESULTS_DIR / f"test{_timestamp_tag()}" / "metrics.json"
-    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_dir = RESULTS_DIR / f"test{_timestamp_tag()}"
+    out_path = out_dir / "metrics.json"
+    out_dir.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
-    print(f"\nSaved evaluation metrics -> {out_path} ({time.time() - t0:.1f}s)")
+    print(f"\nSaved outputs to {out_dir} ({time.time() - t0:.1f}s):")
+    print(f"  metrics -> {out_path}")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -274,7 +288,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--evaluate-only", action="store_true", help="Evaluate saved artifacts without retraining.")
     p.add_argument("--train-dataset", type=Path, help="Custom training CSV (saves under ml/results/train*/).")
     p.add_argument("--eval-dataset", type=Path, help="Evaluation CSV (default: config.EVAL_DATASET).")
-    p.add_argument("--eval-output", type=Path, help="Optional JSON output path for --evaluate-only.")
     p.add_argument("--config", type=Path, help="Optional single-value JSON config (uses ml/quick_test.py).")
     return p
 
@@ -285,8 +298,6 @@ def validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
             parser.error("--train-dataset cannot be used with --evaluate-only.")
         if args.config is not None:
             parser.error("--config cannot be used with --evaluate-only.")
-    elif args.eval_output is not None:
-        parser.error("--eval-output can only be used with --evaluate-only.")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -295,7 +306,7 @@ def main(argv: list[str] | None = None) -> None:
     validate_args(parser, args)
     try:
         if args.evaluate_only:
-            run_evaluate_only(args.eval_dataset or EVAL_DATASET, args.eval_output)
+            run_evaluate_only(args.eval_dataset or EVAL_DATASET)
         else:
             run_training(args.train_dataset or TRAIN_DATASET, args.eval_dataset or EVAL_DATASET,
                          custom_train=args.train_dataset is not None, config_path=args.config)
