@@ -1,54 +1,67 @@
 {
   "dataset": {
-    "train_path": "data/Modified_SQL_Dataset.csv"
+    "train_path": "data/Modified_SQL_Dataset.csv" // non-empty CSV path string
   },
   "split": {
-    "n_splits": 5,
-    "fold": 0,
-    "shuffle": true,
-    "random_state": 42
+    "n_splits": 5, // integer >= 2 (e.g. 3, 5, 10)
+    "fold": 0, // integer 0..(n_splits-1) | "all"
+    "shuffle": true, // true | false
+    "random_state": 42 // integer | null (e.g. 0, 42, 123, null)
   },
   "classifier": {
-    "algorithm": "logistic_regression",
+    "algorithm": "logistic_regression", // "logistic_regression"
     "params": {
-      "C": [0.5, 1.0, 4.0],
-      "solver": ["liblinear", "lbfgs"],
-      "max_iter": [1000],
-      "class_weight": ["balanced", null]
+      "C": [0.5, 1.0, 4.0], // positive numbers (e.g. 0.1, 0.5, 1.0, 4.0, 10.0)
+      "solver": ["liblinear", "lbfgs"], // "liblinear" | "lbfgs" | "newton-cg" | "newton-cholesky" | "sag" | "saga"
+      "penalty": ["l2"], // "l1" | "l2" | "elasticnet" | "none" | null (must be supported by solver)
+      "l1_ratio": [null], // null | float in [0, 1] (e.g. 0.2, 0.5, 0.8; only for penalty="elasticnet")
+      "max_iter": [1000], // integer >= 1 (e.g. 500, 1000, 2000)
+      "class_weight": ["balanced", null], // "balanced" | null | dict (e.g. {"0": 1, "1": 2})
+      "tol": [0.0001], // positive float (e.g. 0.0001, 0.001, 0.01)
+      "fit_intercept": [true], // true | false
+      "dual": [false], // false | true (true only valid for liblinear + l2)
+      "random_state": [42] // integer | null (e.g. 0, 42, 123, null)
     }
   },
   "features": {
     "word": {
-      "enabled": [true],
-      "ngram_range": [[1, 2]],
-      "min_df": [2],
-      "max_df": [1.0],
-      "max_features": [50000],
-      "binary": [false],
-      "sublinear_tf": [false]
+      "enabled": [true], // true | false
+      "ngram_range": [[1, 2]], // [min_n, max_n] positive ints (e.g. [1, 1], [1, 2], [1, 3])
+      "min_df": [2], // int >= 1 or float in (0, 1] (e.g. 1, 2, 5, 0.001)
+      "max_df": [1.0], // int >= 1 or float in (0, 1] (e.g. 0.85, 0.95, 1.0)
+      "max_features": [50000], // int >= 1 | null (e.g. 10000, 50000, null)
+      "binary": [false], // false | true
+      "sublinear_tf": [false] // false | true
     },
     "char": {
-      "enabled": [true],
-      "analyzer": ["char_wb"],
-      "ngram_range": [[3, 5]],
-      "min_df": [3],
-      "max_df": [1.0],
-      "max_features": [60000],
-      "binary": [false]
+      "enabled": [true], // true | false
+      "analyzer": ["char_wb"], // "char" | "char_wb"
+      "ngram_range": [[3, 5]], // [min_n, max_n] positive ints (e.g. [2, 4], [3, 5], [3, 6])
+      "min_df": [3], // int >= 1 or float in (0, 1] (e.g. 2, 3, 5, 0.001)
+      "max_df": [1.0], // int >= 1 or float in (0, 1] (e.g. 0.85, 0.95, 1.0)
+      "max_features": [60000], // int >= 1 | null (e.g. 30000, 60000, null)
+      "binary": [false] // false | true
     },
     "combination": {
-      "word_weight": [1.0],
-      "char_weight": [1.0]
+      "word_weight": [1.0], // positive number (e.g. 0.5, 1.0, 2.0)
+      "char_weight": [1.0] // positive number (e.g. 0.5, 1.0, 2.0)
     }
   },
   "feature_selection": {
-    "enabled": [true],
-    "method": ["variance_threshold"],
-    "threshold": [0.0]
+    "enabled": [true], // true | false
+    "method": ["variance_threshold"], // "variance_threshold"
+    "threshold": [0.0] // number >= 0 (e.g. 0.0, 0.0001, 0.001)
   },
   "evaluation": {
-    "metrics": ["accuracy", "precision", "recall", "f1", "roc_auc", "pr_auc"],
-    "primary_metric": "f1",
-    "threshold": [0.35, 0.5]
+    "metrics": ["accuracy", "precision", "recall", "f1", "roc_auc", "pr_auc"], // any non-empty subset of these 6
+    "primary_metric": "f1", // any metric included in evaluation.metrics
+    "threshold": [0.35, 0.5] // float or list strictly in (0, 1) (e.g. 0.3, 0.35, 0.4, 0.5, 0.6)
+  },
+  "validation": {
+    "enabled": false, // false | true
+    "path": "data/val_sql_dataset.csv", // CSV path string (required when enabled=true) | null
+    "unseen_only": true, // true | false
+    "primary_metric": "f1", // any metric in evaluation.metrics | null (defaults to evaluation.primary_metric)
+    "threshold": [0.3, 0.35, 0.4, 0.5] // float or list strictly in (0, 1) | null (defaults to evaluation.threshold)
   }
 }
