@@ -6,7 +6,7 @@ A local dashboard that scores SQL injection strings with a logistic regression m
 
 ## Run locally
 
-Use Python 3.11 and Node.js 22. Create a Python environment:
+Use Python 3.11 and Node.js 22. Run the commands below from the repository root. Create a Python environment:
 
 ```sh
 python -m venv .venv
@@ -33,11 +33,11 @@ python -m backend.monitor
 python -m backend.simulate_traffic 60 0.35 --seed 42
 ```
 
-Both use `logs/monitor.log` by default. The simulator appends synthetic access records to the file; it makes no network requests. Simulated events have a `SQL-Sniffer-Simulator/1.0` user-agent prefix. Set a separate `DB_PATH` for the monitor and Flask when testing alongside a real log. The monitor scores nonempty URL parameter values and saves one event per inspected record. It skips records without values or a valid timestamp. It does not see request bodies, cookies, headers or data absent from combined access logs.
+Both use `logs/monitor.log` by default. The simulator appends synthetic access records without making network requests and marks them with a `SQL-Sniffer-Simulator/1.0` user-agent prefix. For an isolated demo, set the same test `DB_PATH` in both Flask and the monitor. The monitor scores nonempty URL parameter values and saves one event per inspected record. It skips records without values or a valid timestamp. Request bodies, cookies, and headers are outside the scoring input; a user agent from the log is retained as event metadata.
 
 To use the previous local log path, run `python -m backend.monitor logs/access.log` and `python -m backend.simulate_traffic --log logs/access.log`. Supply `--from-start` to read existing entries once; by default the monitor starts at the end. Rotation by rename/recreate and observed truncation are followed on Windows and Unix. Monitor a given file with one process. The manual scanner records directly in SQLite and never feeds the monitor. Clearing history also ignores queued entries up to and including the second of the reset, using the timestamps from the input log.
 
-Optional `.env` settings are shown in `.env.example`: `HOST`, `PORT`, and `MONITOR_LOG_PATH`. Relative paths resolve from the project root. `ACCESS_LOG_PATH` is a legacy alias for the monitor input. `DB_PATH` can select another local database. If Flask is not listening on local port `PORT`, set `SQL_SNIFFER_API_URL` for Vite. `FLASK_DEBUG` accepts `1` or `true`.
+See `.env.example` for the default `HOST` (`127.0.0.1`), `PORT` (`5000`) and `MONITOR_LOG_PATH` (`logs/monitor.log`). Additional options: `ACCESS_LOG_PATH` is the fallback when `MONITOR_LOG_PATH` is unset, `DB_PATH` overrides `runtime/sql-sniffer.db`, `SQL_SNIFFER_API_URL` overrides the Vite proxy target, and `FLASK_DEBUG` accepts `1` or `true`. Relative database and monitor paths set through the environment resolve from the project root; explicit CLI paths are relative to the working directory.
 
 ## Model and evaluation
 
@@ -51,13 +51,13 @@ python -m ml.training.train --config ml/configs/train/robust.json
 python -m ml.training.train --evaluate-only
 ```
 
-- `ml.training.datasets` writes grouped train, validation and test splits plus counts and digests to `runtime/partitions/`.
-- Quick test only reads training and selection data, reports invalid and failed trials separately, and writes a `best-config.json` ready for training. Its `average_precision` metric is average precision, not trapezoidal PR AUC. Historical configurations may still use the `pr_auc` alias.
-- Training defaults to the robust configuration and writes a candidate bundle plus a report under `runtime/experiments/train*/`. It does not replace the active model. Use `--train-dataset`, `--selection-dataset` and `--eval-dataset` to select sources. `--evaluate-only --bundle PATH` evaluates a specific candidate, while checking the digests of its reference data.
+- Running `ml.training.datasets` is optional. It exports grouped snapshots as `train.csv`, `validation.csv`, `test.csv` and `manifest.json` in `runtime/partitions/`. Training and search read the configured source CSVs and prepare data themselves.
+- Search reads training data and, if enabled, selection data. In `runtime/experiments/qt*/`, it writes the effective config, results CSV, and metrics. If a trial ranks, it also writes a training-ready `best-config.json`. Invalid and failed trials are counted separately. `average_precision` (legacy name: `pr_auc`) measures average precision.
+- Training defaults to the robust configuration and writes a candidate bundle and report under `runtime/experiments/train*/`. It does not replace the active model. Use `--train-dataset`, `--selection-dataset` and `--eval-dataset` to select sources. `--evaluate-only` uses the active or bundled baseline model; add `--bundle PATH` to evaluate a specific candidate. Evaluation checks the recorded digests of reference training and selection data when available and writes `runtime/experiments/test*/metrics.json`.
 - After reviewing a candidate, `python -m ml.training.train --activate PATH` atomically publishes the bundle to `runtime/models/active.joblib`. Flask and the monitor pick up the same bundle on their next operation. An older `ml/artifacts/active.joblib` still loads if the new location is empty. Load and activate only model files from sources you trust.
-- The group-weighted evaluation metric counts one representative per normalized query, excludes groups with conflicting labels, and reports row-weighted and historical full-test results separately. The backend's API field named `confidence` is the **attack score**; it is not confidence in the displayed verdict. The attack type is a heuristic label.
+- The group-weighted evaluation counts one representative per normalized query and excludes groups with conflicting labels. The bundled report distinguishes the full test, the filtered row-weighted test, the grouped test, and the historical test filtered against training only. In the API, `confidence` is the **attack score**, and the attack type is a heuristic label.
 
-After building the frontend, run `python -m tools.package_runtime` for a ZIP containing the dashboard, service, inference code, bundled model and runtime requirements. Training code, datasets, and experiment results stay outside the ZIP.
+After building the frontend, run `python -m tools.package_runtime` to write `runtime/sql-sniffer-runtime.zip` (or use `--output PATH`). It contains the built dashboard, service, inference code, bundled baseline and runtime requirements list. Training code, datasets, experiment results and local active models stay outside the ZIP.
 
 ## Project layout
 
@@ -69,7 +69,8 @@ After building the frontend, run `python -m tools.package_runtime` for a ZIP con
 | `ml/training/` | Dataset preparation, feature pipelines, search, training and evaluation |
 | `ml/configs/` | Training defaults, a search example and historical presets |
 | `ml/artifacts/` and `data/` | Bundled baseline and source datasets |
-| `runtime/` | Local database, activated bundles and generated experiment outputs |
+| `ml/results/` | Four historical search runs preserved for the thesis |
+| `runtime/` | Local database, activated bundles and new experiment outputs |
 | `requirements/` | Separate Python dependencies for runtime and training |
 
 ## Verify
@@ -81,6 +82,6 @@ npm run lint
 npm run build
 ```
 
-The Python tests use temporary databases and make no requests to a live service.
+Install the training requirements before running the Python tests. They use temporary databases and make no requests to a live service. `npm run lint` checks TypeScript types.
 
-See the [presentation script](docs/PRESENT.md), [audit findings](docs/audit/findings.fa.md), and [implementation report](docs/audit/followup.fa.md). The original [first checkpoint](docs/check_point_1.md), [second checkpoint](docs/check_point_2.md), and [experiment results](ml/results/) are preserved for the thesis. The [research summary](docs/research/checkpoint-2.fa.md) explains how to read the historical results alongside the updated evaluation.
+See the [presentation and command reference](docs/PRESENT.md), [historical audit](docs/audit/findings.fa.md), and [implementation report](docs/audit/followup.fa.md). The original [first checkpoint](docs/check_point_1.md), [second checkpoint](docs/check_point_2.md), and [experiment results](ml/results/) are preserved for the thesis. The [research summary](docs/research/checkpoint-2.fa.md) explains how to read the historical results alongside the updated evaluation.
