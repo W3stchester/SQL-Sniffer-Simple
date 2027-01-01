@@ -1,7 +1,7 @@
 import { Inbox, Radio } from 'lucide-react'
-import type { ScanEvent, Verdict } from '../types'
-import { absoluteTime, relativeTime, truncate } from '../lib/format'
-import { Card, EmptyState, SectionHeader, Skeleton, VerdictBadge } from './ui'
+import type { ScanEvent, Verdict } from '../../types'
+import { absoluteTime, relativeTime, truncate } from '../../lib/format'
+import { Card, EmptyState, SectionHeader, Skeleton, VerdictBadge } from '../ui'
 
 const filters = [null, 'Suspicious', 'Normal'] as const
 

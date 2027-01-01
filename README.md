@@ -13,7 +13,7 @@ python -m venv .venv
 Activate it with `source .venv/bin/activate` on Unix or `.\.venv\Scripts\Activate.ps1` in PowerShell. You can also run the interpreter inside the environment directly.
 
 ```sh
-python -m pip install -r backend/requirements.txt
+python -m pip install -r requirements/runtime.txt
 npm run setup
 python -m backend.app
 ```
@@ -42,20 +42,33 @@ Optional `.env` settings are shown in `.env.example`: `HOST`, `PORT`, and `MONIT
 The model shipped at `ml/artifacts/` is the existing baseline, reevaluated after removing overlap with both training and selection. Its historical test result is retained separately because it filtered training overlap only. See [dataset provenance](data/PROVENANCE.md) for what the updated evaluation measures and what cannot be concluded from these data.
 
 ```sh
-python -m pip install -r ml/requirements.txt
-python -m ml.datasets
-python -m ml.quick_test --config ml/config.json.example
-python -m ml.train_model --config ml/config_final_v2_robust.json
-python -m ml.train_model --evaluate-only
+python -m pip install -r requirements/training.txt
+python -m ml.training.datasets
+python -m ml.training.search --config ml/configs/search/example.jsonc
+python -m ml.training.train --config ml/configs/train/robust.json
+python -m ml.training.train --evaluate-only
 ```
 
-- `ml.datasets` writes grouped train, validation and test splits plus counts and digests to `runtime/partitions/`.
+- `ml.training.datasets` writes grouped train, validation and test splits plus counts and digests to `runtime/partitions/`.
 - Quick test only reads training and selection data, reports invalid and failed trials separately, and writes a `best-config.json` ready for training. Its `average_precision` metric is average precision, not trapezoidal PR AUC. Historical configurations may still use the `pr_auc` alias.
-- Training defaults to the robust configuration and writes a candidate bundle plus a report under `ml/results/train*/`. It does not replace the active model. Use `--train-dataset`, `--selection-dataset` and `--eval-dataset` to select sources. `--evaluate-only --bundle PATH` evaluates a specific candidate, while checking the digests of its reference data.
-- After reviewing a candidate, `python -m ml.train_model --activate PATH` atomically publishes the bundle to `ml/artifacts/active.joblib`. Flask and the monitor pick up the same bundle on their next operation. Load and activate only model files from sources you trust.
+- Training defaults to the robust configuration and writes a candidate bundle plus a report under `runtime/experiments/train*/`. It does not replace the active model. Use `--train-dataset`, `--selection-dataset` and `--eval-dataset` to select sources. `--evaluate-only --bundle PATH` evaluates a specific candidate, while checking the digests of its reference data.
+- After reviewing a candidate, `python -m ml.training.train --activate PATH` atomically publishes the bundle to `runtime/models/active.joblib`. Flask and the monitor pick up the same bundle on their next operation. An older `ml/artifacts/active.joblib` still loads if the new location is empty. Load and activate only model files from sources you trust.
 - The group-weighted evaluation metric counts one representative per normalized query, excludes groups with conflicting labels, and reports row-weighted and historical full-test results separately. The backend's API field named `confidence` is the **attack score**; it is not confidence in the displayed verdict. The attack type is a heuristic label.
 
-The workbench keeps datasets and historical results separate from the runtime package. After building the frontend, run `python -m tools.package_runtime` for a runtime ZIP containing code, a dependency list, the bundled model and assets. Saved experimental results and datasets are not included.
+After building the frontend, run `python -m tools.package_runtime` for a ZIP containing the dashboard, service, inference code, bundled model and runtime requirements. Training code, datasets, and experiment results stay outside the ZIP.
+
+## Project layout
+
+| Path | Contents |
+| --- | --- |
+| `backend/` | Flask API, SQLite, access log, monitor and simulator |
+| `frontend/src/components/` | Dashboard panels in `dashboard/`, navigation and footer in `layout/`, shared controls in `ui.tsx` |
+| `ml/runtime/` | Shared inference, text preparation and bundle loading |
+| `ml/training/` | Dataset preparation, feature pipelines, search, training and evaluation |
+| `ml/configs/` | Training defaults, a search example and historical presets |
+| `ml/artifacts/` and `data/` | Bundled baseline and source datasets |
+| `runtime/` | Local database, activated bundles and generated experiment outputs |
+| `requirements/` | Separate Python dependencies for runtime and training |
 
 ## Verify
 
@@ -66,4 +79,4 @@ npm run lint
 npm run build
 ```
 
-The Python tests use temporary databases and make no requests to a live service. See [audit findings](PROJECT-AUDIT.fa.md), [implementation report](docs/audit-followup.fa.md) and the [research record](docs/check_point_2.md).
+The Python tests use temporary databases and make no requests to a live service. See [audit findings](docs/audit/findings.fa.md), [implementation report](docs/audit/followup.fa.md) and the [research record](docs/research/checkpoint-2.fa.md).

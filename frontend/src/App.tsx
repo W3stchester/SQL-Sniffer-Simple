@@ -1,17 +1,17 @@
 import { lazy, Suspense, useCallback, useState } from 'react'
 import { getEvents, getHealth, getModel, getStats, postReset } from './lib/api'
 import { usePolling } from './lib/usePolling'
-import { Sidebar, Topbar, useNavState } from './components/Navbar'
-import Scanner from './components/Scanner'
-import LiveFeed from './components/LiveFeed'
-import ModelPerformance from './components/ModelPerformance'
-import Footer from './components/Footer'
+import { Sidebar, Topbar, useNavState } from './components/layout/Navbar'
+import Scanner from './components/dashboard/Scanner'
+import LiveFeed from './components/dashboard/LiveFeed'
+import ModelPerformance from './components/dashboard/ModelPerformance'
+import Footer from './components/layout/Footer'
 import type { Verdict } from './types'
 import { Card, EmptyState, Skeleton } from './components/ui'
 
-const KpiCards = lazy(() => import('./components/KpiCards'))
-const ThreatTimeline = lazy(() => import('./components/ThreatTimeline'))
-const AttackTypes = lazy(() => import('./components/AttackTypes'))
+const KpiCards = lazy(() => import('./components/dashboard/KpiCards'))
+const ThreatTimeline = lazy(() => import('./components/dashboard/ThreatTimeline'))
+const AttackTypes = lazy(() => import('./components/dashboard/AttackTypes'))
 
 export default function App() {
   const [filter, setFilter] = useState<Verdict | null>(null)

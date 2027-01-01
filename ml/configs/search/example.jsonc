@@ -60,7 +60,7 @@
   },
   "validation": {
     "enabled": false, // false | true
-    "path": "data/val_sql_dataset.csv", // CSV path string (required when enabled=true) | null
+    "path": "data/validation.csv", // CSV path string (required when enabled=true) | null
     "unseen_only": true, // true | false
     "primary_metric": "f1", // any metric in evaluation.metrics | null (defaults to evaluation.primary_metric)
     "threshold": [0.3, 0.35, 0.4, 0.5] // float or list strictly in (0, 1) | null (defaults to evaluation.threshold)

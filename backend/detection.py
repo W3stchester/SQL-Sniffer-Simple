@@ -3,9 +3,9 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
-from ml.artifacts_store import ModelUnavailable as ModelUnavailable, load_bundle
-from ml.inference import inference_config, preprocessing_config, read_threshold, score_queries
-from ml.preprocess import normalize_sql_query
+from ml.runtime.bundle import ModelUnavailable as ModelUnavailable, load_bundle
+from ml.runtime.inference import inference_config, preprocessing_config, read_threshold, score_queries
+from ml.runtime.text import normalize_sql_query
 
 _ATTACK_PATTERNS: list[tuple[str, re.Pattern]] = [
     ("Tautology / Auth Bypass", re.compile(r"(\bor\b|\band\b)\s+['\"]?\d+['\"]?\s*=\s*['\"]?\d+", re.I)),

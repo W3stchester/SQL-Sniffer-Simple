@@ -1,8 +1,8 @@
 import { Activity, Crosshair, ScanLine, ShieldCheck } from 'lucide-react'
 import type { ReactNode } from 'react'
-import type { StatsResponse } from '../types'
-import { thousands } from '../lib/format'
-import { Card, Skeleton } from './ui'
+import type { StatsResponse } from '../../types'
+import { thousands } from '../../lib/format'
+import { Card, Skeleton } from '../ui'
 
 interface KpiProps {
   stats: StatsResponse | null

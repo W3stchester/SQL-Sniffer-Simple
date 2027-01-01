@@ -3,9 +3,11 @@ from __future__ import annotations
 from itertools import islice
 from typing import Any
 
-from ml.preprocess import (
-    DEFAULT_INFERENCE_CONFIG, DEFAULT_PREPROCESSING_CONFIG, iter_sliding_windows, normalize_queries,
-)
+from .text import DEFAULT_PREPROCESSING_CONFIG, iter_sliding_windows, normalize_queries
+
+DEFAULT_INFERENCE_CONFIG = {
+    "sliding_window": {"enabled": False, "window_size": 200, "stride": 100},
+}
 
 
 def preprocessing_config(config: Any) -> dict:

@@ -28,11 +28,9 @@ yarn-debug.log*
 yarn-error.log*
 
 # ---- Runtime state (regenerated at run time) ----
-runtime/
+/runtime/
 logs/
-/ml/results/qt*/
-/ml/results/train*/
-/ml/results/test*/
+/ml/results/
 /ml/artifacts/active.joblib
 *.whl
 *.db

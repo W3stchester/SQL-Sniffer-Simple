@@ -4,12 +4,12 @@ Dev-only hyperparameter & feature quick-test tool for SQL-Sniffer.
 Search hyperparameters without publishing an active model.
 
 Usage:
-    python ml/quick_test.py [--config PATH]
+    python -m ml.training.search [--config PATH]
       - Runs the Cartesian product of configured parameters on a single grouped
         fold (or full n-fold CV with mean & std when split.fold == "all").
-      - Never overwrites ml/artifacts/ and never saves experimental models.
+      - Leaves the active model untouched and never saves experimental models.
       - Writes config.json, results.csv, and metrics.json to
-        ml/results/qtYYYYMMDD_HHMMSS/.
+        runtime/experiments/qtYYYYMMDD_HHMMSS/.
 """
 from __future__ import annotations
 
@@ -26,22 +26,18 @@ from typing import Any
 import sklearn
 from sklearn.model_selection import StratifiedGroupKFold
 
-if not __package__:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from config import EXPERIMENTS_DIR
+from ml.runtime.inference import DEFAULT_INFERENCE_CONFIG, predict_labels, score_queries
+from ml.runtime.text import DEFAULT_PREPROCESSING_CONFIG, normalize_queries
 
-from config import RESULTS_DIR
-from ml.datasets import dataset_reference, exclude_seen, grouped_rows, query_groups
-from ml.evaluation import RANDOM_STATE
-from ml.evaluation import score_metrics as _scores, timestamp_tag as _timestamp_tag, utc_now_iso as _utc_now_iso
-from ml.experiment_config import (
+from .datasets import dataset_reference, exclude_seen, grouped_rows, load_dataset, query_groups
+from .evaluation import RANDOM_STATE
+from .evaluation import score_metrics as _scores, timestamp_tag as _timestamp_tag, utc_now_iso as _utc_now_iso
+from .experiment_config import (
     SUPPORTED_ALGORITHMS, _resolve_path, expand_quick_test_trials,
     load_and_validate_quick_test_config, validate_trial,
 )
-from ml.inference import predict_labels, score_queries
-from ml.preprocess import (
-    DEFAULT_INFERENCE_CONFIG, DEFAULT_PREPROCESSING_CONFIG, build_vectorizer, describe_vectorizer,
-    load_dataset, normalize_queries,
-)
+from .features import build_vectorizer, describe_vectorizer
 
 
 def _selected_folds(
@@ -310,7 +306,7 @@ def run_quick_test(config_path: Path | None = None) -> Path:
             raise FileNotFoundError(f"Validation CSV not found: {val_path}")
         val_cfg["path"] = str(val_path)
 
-    out_dir = RESULTS_DIR / f"qt{_timestamp_tag()}"
+    out_dir = EXPERIMENTS_DIR / f"qt{_timestamp_tag()}"
     out_dir.mkdir(parents=True, exist_ok=True)
     config_out = out_dir / "config.json"
     results_out = out_dir / "results.csv"

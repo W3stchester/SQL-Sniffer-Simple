@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import json
 import statistics
-import sys
 from pathlib import Path
 
 import pandas as pd
@@ -12,18 +11,17 @@ from sklearn import __version__ as sklearn_version
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import StratifiedGroupKFold
 
-if not __package__:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from config import ACTIVE_BUNDLE, DATA_DIR, EVAL_DATASET, EXPERIMENTS_DIR, ML_CONFIG_DIR, TRAIN_DATASET
+from ml.runtime.bundle import ModelUnavailable, file_digest, load_bundle, save_bundle
+from ml.runtime.inference import inference_config, predict_labels, preprocessing_config, read_threshold, score_queries
+from ml.runtime.text import normalize_queries
 
-from config import ACTIVE_BUNDLE, DATA_DIR, EVAL_DATASET, ML_DIR, RESULTS_DIR, TRAIN_DATASET
-from ml.artifacts_store import ModelUnavailable, file_digest, load_bundle, save_bundle
-from ml.datasets import SELECTION_DATASET, dataset_reference, exclude_seen, grouped_rows, query_groups
-from ml.evaluation import score_metrics, timestamp_tag, utc_now_iso
-from ml.experiment_config import load_single_training_config
-from ml.inference import inference_config, predict_labels, preprocessing_config, read_threshold, score_queries
-from ml.preprocess import build_vectorizer, describe_vectorizer, load_dataset, normalize_queries
+from .datasets import SELECTION_DATASET, dataset_reference, exclude_seen, grouped_rows, load_dataset, query_groups
+from .evaluation import score_metrics, timestamp_tag, utc_now_iso
+from .experiment_config import load_single_training_config
+from .features import build_vectorizer, describe_vectorizer
 
-DEFAULT_CONFIG = ML_DIR / "config_final_v2_robust.json"
+DEFAULT_CONFIG = ML_CONFIG_DIR / "train" / "robust.json"
 METRICS = ["accuracy", "precision", "recall", "f1"]
 
 
@@ -147,7 +145,7 @@ def run_training(train_path=None, eval_path=EVAL_DATASET, *, config_path=DEFAULT
         "experiment_2_full": full, "experiment_2_unseen": unseen, "experiment_2_grouped": grouped,
         "headline": {key: grouped[key] for key in METRICS} if "accuracy" in grouped else None,
     }
-    output = RESULTS_DIR / f"train{timestamp_tag()}"
+    output = EXPERIMENTS_DIR / f"train{timestamp_tag()}"
     save_bundle(output / "model.joblib", model, vectorizer, metrics)
     (output / "metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
     print(f"Candidate saved: {output / 'model.joblib'}")
@@ -186,7 +184,7 @@ def run_evaluate_only(eval_path, *, bundle_path=None, train_path=None, selection
         "experiment_2_full": full, "experiment_2_unseen": unseen, "experiment_2_grouped": grouped,
         "headline": {key: grouped[key] for key in METRICS} if "accuracy" in grouped else None,
     }
-    output = RESULTS_DIR / f"test{timestamp_tag()}" / "metrics.json"
+    output = EXPERIMENTS_DIR / f"test{timestamp_tag()}" / "metrics.json"
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(f"Evaluation saved: {output}")

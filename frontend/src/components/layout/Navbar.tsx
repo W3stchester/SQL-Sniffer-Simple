@@ -11,8 +11,8 @@ import {
   Shield,
   X,
 } from 'lucide-react'
-import type { HealthResponse } from '../types'
-import { ConfirmModal } from './ui'
+import type { HealthResponse } from '../../types'
+import { ConfirmModal } from '../ui'
 
 const NAV_LINKS = [
   { href: '#scanner', id: 'scanner', label: 'Scanner', icon: Search },

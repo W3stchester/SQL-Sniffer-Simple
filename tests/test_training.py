@@ -5,11 +5,11 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from ml import quick_test, train_model
-from ml.artifacts_store import ModelUnavailable, load_bundle
-from ml.datasets import prepare_splits
-from ml.experiment_config import load_single_training_config
-from ml.preprocess import generate_sliding_windows, load_dataset, normalize_sql_query
+from ml.runtime.bundle import ModelUnavailable, load_bundle
+from ml.runtime.text import generate_sliding_windows, normalize_sql_query
+from ml.training import search, train
+from ml.training.datasets import load_dataset, prepare_splits
+from ml.training.experiment_config import load_single_training_config
 
 
 class MLTest(TestCase):
@@ -81,13 +81,13 @@ class MLTest(TestCase):
 
     def test_candidate_and_evaluate_only_use_the_same_bundle_and_references(self):
         results = self.root / "results"
-        with patch.object(train_model, "RESULTS_DIR", results):
-            output = train_model.run_training(
+        with patch.object(train, "EXPERIMENTS_DIR", results):
+            output = train.run_training(
                 self.train, self.test, config_path=self.config(), selection_path=self.selection,
             )
             bundle_path = output / "model.joblib"
             bundle = load_bundle(bundle_path)
-            report = train_model.run_evaluate_only(self.test, bundle_path=bundle_path)
+            report = train.run_evaluate_only(self.test, bundle_path=bundle_path)
             self.assertEqual(bundle.metrics["threshold"], 0.33)
             self.assertEqual(bundle.metrics["experiment_1"]["folds"], 2)
             self.assertEqual(bundle.metrics["experiment_2_grouped"]["samples"], 2)
@@ -95,7 +95,7 @@ class MLTest(TestCase):
             with self.train.open("a", encoding="utf-8") as stream:
                 stream.write("new row,0\n")
             with self.assertRaisesRegex(ValueError, "digest"):
-                train_model.run_evaluate_only(self.test, bundle_path=bundle_path)
+                train.run_evaluate_only(self.test, bundle_path=bundle_path)
         self.assertEqual(list(results.glob("*/model.joblib")), [bundle_path])
 
     def test_corrupt_bundle_has_actionable_failure(self):
@@ -108,8 +108,8 @@ class MLTest(TestCase):
         path = self.config(evaluation={"metrics": ["f1"], "primary_metric": "f1", "threshold": [0.45, 0.5]})
         with self.assertRaisesRegex(ValueError, "single value"):
             load_single_training_config(path)
-        with patch.object(quick_test, "RESULTS_DIR", self.root / "results"):
-            output = quick_test.run_quick_test(path)
+        with patch.object(search, "EXPERIMENTS_DIR", self.root / "results"):
+            output = search.run_quick_test(path)
         report = json.loads((output / "metrics.json").read_text(encoding="utf-8"))
         self.assertEqual(report["split"]["folds_evaluated"], 2)
         self.assertEqual(report["summary"]["succeeded"], 2)
@@ -123,8 +123,8 @@ class MLTest(TestCase):
     def test_quick_test_writes_invalid_status_and_fails_if_no_rank(self):
         path = self.config(classifier={"params": {"solver": "liblinear", "penalty": "elasticnet"}})
         results = self.root / "results"
-        with patch.object(quick_test, "RESULTS_DIR", results), self.assertRaisesRegex(ValueError, "No trial"):
-            quick_test.run_quick_test(path)
+        with patch.object(search, "EXPERIMENTS_DIR", results), self.assertRaisesRegex(ValueError, "No trial"):
+            search.run_quick_test(path)
         report = json.loads(next(results.glob("*/metrics.json")).read_text(encoding="utf-8"))
         self.assertEqual(report["summary"]["invalid"], 1)
         self.assertEqual(report["summary"]["failed"], 0)

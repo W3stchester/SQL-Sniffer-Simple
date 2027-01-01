@@ -11,7 +11,7 @@ from pathlib import Path
 import joblib
 import sklearn
 
-from config import ACTIVE_BUNDLE, METRICS_PATH, MODEL_PATH, VECTORIZER_PATH
+from config import ACTIVE_BUNDLE, LEGACY_ACTIVE_BUNDLE, METRICS_PATH, MODEL_PATH, VECTORIZER_PATH
 
 
 class ModelUnavailable(RuntimeError):
@@ -72,8 +72,11 @@ def _read_legacy(identities: tuple) -> Bundle:
 
 def load_bundle(path: Path | None = None) -> Bundle:
     try:
-        if path is not None or ACTIVE_BUNDLE.exists():
-            return _read_path(_identity(path or ACTIVE_BUNDLE))
+        if path is not None:
+            return _read_path(_identity(path))
+        for active in (ACTIVE_BUNDLE, LEGACY_ACTIVE_BUNDLE):
+            if active.exists():
+                return _read_path(_identity(active))
         manifest = METRICS_PATH.with_name("manifest.json")
         return _read_legacy(tuple(_identity(file) for file in (MODEL_PATH, VECTORIZER_PATH, METRICS_PATH, manifest)))
     except Exception as exc:

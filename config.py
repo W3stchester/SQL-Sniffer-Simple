@@ -16,15 +16,17 @@ load_dotenv(BASE_DIR / ".env")
 DATA_DIR = BASE_DIR / "data"
 ML_DIR = BASE_DIR / "ml"
 ARTIFACTS_DIR = ML_DIR / "artifacts"
-RESULTS_DIR = ML_DIR / "results"
+ML_CONFIG_DIR = ML_DIR / "configs"
 LOGS_DIR = BASE_DIR / "logs"
 RUNTIME_DIR = BASE_DIR / "runtime"
+EXPERIMENTS_DIR = RUNTIME_DIR / "experiments"
 
 # ---- ML artifacts ----
 MODEL_PATH = ARTIFACTS_DIR / "ML_model.pkl"
 VECTORIZER_PATH = ARTIFACTS_DIR / "vectorizer.joblib"
 METRICS_PATH = ARTIFACTS_DIR / "metrics.json"
-ACTIVE_BUNDLE = ARTIFACTS_DIR / "active.joblib"
+ACTIVE_BUNDLE = RUNTIME_DIR / "models" / "active.joblib"
+LEGACY_ACTIVE_BUNDLE = ARTIFACTS_DIR / "active.joblib"
 
 # ---- Datasets (Modified = experiment 1 / train ; clean = experiment 2 / eval) ----
 TRAIN_DATASET = DATA_DIR / "train.csv"

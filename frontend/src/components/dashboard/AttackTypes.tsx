@@ -1,6 +1,6 @@
 import { ShieldAlert } from 'lucide-react'
-import type { ByType } from '../types'
-import { Card, EmptyState, SectionHeader, Skeleton } from './ui'
+import type { ByType } from '../../types'
+import { Card, EmptyState, SectionHeader, Skeleton } from '../ui'
 
 const palette = ['#38bdf8', '#818cf8', '#f59e0b', '#f43f5e', '#10b981', '#64748b', '#60a5fa', '#fb7185']
 

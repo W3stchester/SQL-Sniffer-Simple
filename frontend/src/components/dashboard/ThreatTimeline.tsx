@@ -1,5 +1,5 @@
-import type { TimeseriesBucket } from '../types'
-import { Card, SectionHeader, Skeleton } from './ui'
+import type { TimeseriesBucket } from '../../types'
+import { Card, SectionHeader, Skeleton } from '../ui'
 
 export default function ThreatTimeline({ timeseries }: { timeseries: TimeseriesBucket[] | null }) {
   const series = timeseries ?? []

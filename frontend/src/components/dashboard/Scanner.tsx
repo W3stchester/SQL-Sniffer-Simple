@@ -6,10 +6,10 @@ import {
   ShieldCheck,
   Target,
 } from 'lucide-react'
-import { postScan } from '../lib/api'
-import type { ModelResponse, ScanEvent } from '../types'
-import { absoluteTime, clamp, thousands } from '../lib/format'
-import { VerdictBadge } from './ui'
+import { postScan } from '../../lib/api'
+import type { ModelResponse, ScanEvent } from '../../types'
+import { absoluteTime, clamp, thousands } from '../../lib/format'
+import { VerdictBadge } from '../ui'
 
 const EXAMPLES: { label: string; payload: string; malicious: boolean }[] = [
   { label: "admin' OR '1'='1", payload: "admin' OR '1'='1", malicious: true },

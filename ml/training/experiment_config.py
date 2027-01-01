@@ -11,10 +11,13 @@ from typing import Any
 from sklearn.linear_model import LogisticRegression
 
 from config import BASE_DIR, TRAIN_DATASET
-from ml.evaluation import CLASSIFIER_PARAMS, RANDOM_STATE
-from ml.preprocess import (
+from ml.runtime.inference import DEFAULT_INFERENCE_CONFIG
+from ml.runtime.text import DEFAULT_PREPROCESSING_CONFIG
+
+from .evaluation import CLASSIFIER_PARAMS, RANDOM_STATE
+from .features import (
     DEFAULT_CHAR_CONFIG, DEFAULT_COMBINATION_CONFIG, DEFAULT_FEATURE_SELECTION_CONFIG,
-    DEFAULT_INFERENCE_CONFIG, DEFAULT_PREPROCESSING_CONFIG, DEFAULT_WORD_CONFIG,
+    DEFAULT_WORD_CONFIG,
 )
 
 
@@ -597,7 +600,7 @@ def load_single_training_config(config_path: Path) -> dict[str, Any]:
     if len(trials) != 1:
         raise ValueError(
             f"Normal training mode requires a single value per parameter "
-            f"(config expands to {len(trials)} combinations). Use ml/quick_test.py for grid search."
+            f"(config expands to {len(trials)} combinations). Use python -m ml.training.search for grid search."
         )
     single = trials[0]
     err = validate_trial(single)

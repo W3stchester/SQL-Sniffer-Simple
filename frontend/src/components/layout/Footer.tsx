@@ -1,5 +1,5 @@
 import { Shield } from 'lucide-react'
-import type { ModelResponse } from '../types'
+import type { ModelResponse } from '../../types'
 
 export default function Footer({
   model,

@@ -14,13 +14,13 @@ def main():
         parser.error("run npm run build first")
     files = [
         ROOT / name for name in (
-            ".env.example", "config.py", "backend/requirements.txt",
-            "ml/inference.py", "ml/preprocess.py", "ml/artifacts_store.py",
+            ".env.example", "config.py", "requirements/runtime.txt", "ml/__init__.py",
             "ml/artifacts/ML_model.pkl", "ml/artifacts/vectorizer.joblib",
             "ml/artifacts/metrics.json", "ml/artifacts/manifest.json",
         )
     ]
     files += sorted((ROOT / "backend").glob("*.py"))
+    files += sorted((ROOT / "ml/runtime").glob("*.py"))
     files += sorted(path for path in (ROOT / "frontend/dist").rglob("*") if path.is_file())
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(args.output, "w", compression=ZIP_DEFLATED) as archive:

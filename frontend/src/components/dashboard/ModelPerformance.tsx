@@ -1,7 +1,7 @@
 import { BrainCircuit } from 'lucide-react'
-import type { ConfusionMatrix, Experiment, Headline, ModelResponse } from '../types'
-import { thousands } from '../lib/format'
-import { Card, EmptyState, SectionHeader, Skeleton } from './ui'
+import type { ConfusionMatrix, Experiment, Headline, ModelResponse } from '../../types'
+import { thousands } from '../../lib/format'
+import { Card, EmptyState, SectionHeader, Skeleton } from '../ui'
 
 const metrics: [keyof Headline, string][] = [
   ['accuracy', 'Accuracy'], ['precision', 'Precision'], ['recall', 'Recall'], ['f1', 'F1 score'],

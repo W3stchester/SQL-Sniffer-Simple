@@ -3,16 +3,42 @@ from __future__ import annotations
 
 import argparse
 import json
+import warnings
 from pathlib import Path
 
 import pandas as pd
 
 from config import DATA_DIR, EVAL_DATASET, RUNTIME_DIR, TRAIN_DATASET
-from ml.artifacts_store import file_digest
-from ml.preprocess import load_dataset, normalize_queries
+from ml.runtime.bundle import file_digest
+from ml.runtime.text import normalize_queries
 
 SELECTION_DATASET = DATA_DIR / "validation.csv"
 _OPERATOR_SPACING = r"\s*(--|/\*|\*/|!=|<>|<=|>=|[=<>(),;+\-*/])\s*"
+
+
+def load_dataset(path: str | Path) -> pd.DataFrame:
+    """Load a {Query,Label} CSV robustly (datasets contain non-UTF-8 bytes)."""
+    df = pd.read_csv(path, encoding="utf-8", encoding_errors="replace",
+                     dtype="string", keep_default_na=False)
+    cols = {column.lower().strip(): column for column in df.columns}
+    if not {"query", "label"} <= cols.keys():
+        raise ValueError(f"{path}: expected columns Query and Label")
+    df = df[[cols["query"], cols["label"]]].set_axis(["Query", "Label"], axis=1)
+    blank = df["Query"].isna() | df["Query"].str.strip().eq("")
+    if blank.any():
+        warnings.warn(f"{path}: excluded {int(blank.sum())} blank queries", stacklevel=2)
+    df = df.loc[~blank].copy()
+    labels = pd.to_numeric(df["Label"], errors="coerce")
+    invalid = ~labels.isin([0, 1])
+    if invalid.any():
+        raise ValueError(f"{path}: {int(invalid.sum())} labels are not 0 or 1")
+    df["Label"] = labels.astype(int)
+    replacements = df["Query"].str.contains("\ufffd", regex=False).sum()
+    if replacements:
+        warnings.warn(f"{path}: {int(replacements)} queries contain a replacement character", stacklevel=2)
+    if df.empty:
+        raise ValueError(f"{path}: dataset has no queries")
+    return df.reset_index(drop=True)
 
 
 def query_groups(queries, *, normalization_version: int | None = None):
