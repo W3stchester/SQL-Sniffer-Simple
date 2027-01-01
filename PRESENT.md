@@ -77,7 +77,7 @@ python-dotenv>=1.0
 ## بخش ماشین‌لرنینگ
 
 ### ۴. الگوی توکن‌سازی و تنظیمات پیش‌فرض
-**فایل و بخش روی صفحه:** `ml/preprocess.py` (خطوط ۱۲ تا ۴۳)
+**فایل و بخش روی صفحه:** `ml/preprocess.py` (خطوط ۱۴ تا ۵۸)
 
 ```python
 SQL_TOKEN_PATTERN = r"(?u)\b\w+\b|[^\w\s]"
@@ -100,6 +100,7 @@ DEFAULT_CHAR_CONFIG: dict[str, Any] = {
     "max_df": 1.0,
     "max_features": 60_000,
     "binary": False,
+    "sublinear_tf": False,
 }
 
 DEFAULT_COMBINATION_CONFIG: dict[str, Any] = {
@@ -112,15 +113,88 @@ DEFAULT_FEATURE_SELECTION_CONFIG: dict[str, Any] = {
     "method": "variance_threshold",
     "threshold": 0.0,
 }
+
+DEFAULT_PREPROCESSING_CONFIG: dict[str, Any] = {
+    "normalize_sql": False,
+}
+
+DEFAULT_INFERENCE_CONFIG: dict[str, Any] = {
+    "sliding_window": {
+        "enabled": False,
+        "window_size": 200,
+        "stride": 100,
+    },
+}
 ```
 
 **توضیح:**
-بخش ماشین‌لرنینگ از فایل `preprocess.py` شروع می‌شه. این فایل دو کار انجام می‌ده: خواندن و پاک‌سازی دیتاست و ساخت خط لوله استخراج ویژگی. توی `SQL_TOKEN_PATTERN` دو نوع توکن تولید می‌شه: کلمه‌ها و شناسه‌ها، و هر علامت تکی مثل کوتیشن، مساوی، سمی‌کالن و خط‌تیره. دلیلش اینه که توی حمله‌های تزریق SQL بخش مهمی از سیگنال دقیقاً توی همین علامت‌هاست و توکن‌ساز پیش‌فرض اون‌ها رو حذف می‌کنه. پایین‌تر هم تنظیمات پیش‌فرض شاخه کلمه‌ای، شاخه کاراکتری، وزن ترکیب و انتخاب ویژگی قرار دارن.
+بخش ماشین‌لرنینگ از فایل `preprocess.py` شروع می‌شه. توی `SQL_TOKEN_PATTERN` دو نوع توکن تولید می‌شه: کلمه‌ها و شناسه‌ها، و هر علامت تکی مثل کوتیشن، مساوی، سمی‌کالن و خط‌تیره، چون توی حمله‌های تزریق SQL بخش مهمی از سیگنال دقیقاً توی همین علامت‌هاست. پایین‌تر تنظیمات پیش‌فرض شاخه کلمه‌ای و کاراکتری (هر دو با گزینه `sublinear_tf` برای تبدیل هم‌مقیاس به TF-IDF)، وزن ترکیب، انتخاب ویژگی و دو بخش جدید دفاعی یعنی `normalize_sql` و `sliding_window` قرار دارن که برای سازگاری با کانفیگ‌های قدیمی به‌صورت پیش‌فرض خاموش هستن.
 
 ---
 
-### ۵. خواندن و پاک‌سازی دیتاست
-**فایل و بخش روی صفحه:** `ml/preprocess.py` (تابع `load_dataset`، خطوط ۵۳ تا ۶۷)
+### ۵. نرمال‌سازی آگاه از SQL و پنجره لغزان
+**فایل و بخش روی صفحه:** `ml/preprocess.py` (توابع `normalize_sql_query` و `generate_sliding_windows`، خطوط ۸۸ تا ۱۵۳)
+
+```python
+def normalize_sql_query(text: str) -> str:
+    raw = "" if text is None else str(text)
+    if not raw:
+        return ""
+
+    decoded = unquote(raw) if "%" in raw else raw
+
+    def _replace_comment(match: re.Match[str]) -> str:
+        if match.group(1) is not None:
+            left_slice = decoded[max(0, match.start() - 20) : match.start()]
+            right_slice = decoded[match.end() : match.end() + 20]
+            lm = _LEFT_ALPHA_RE.search(left_slice)
+            rm = _RIGHT_ALPHA_RE.match(right_slice)
+            if lm and rm and (lm.group(1) + rm.group(1)).lower() in _SQL_KEYWORDS:
+                return ""
+            return " "
+        if match.group(2) is not None:
+            return "--"
+        if match.group(3) is not None:
+            return "#"
+        return "/*"
+
+    cleaned = _COMMENT_LEXER_RE.sub(_replace_comment, decoded)
+    cleaned = _CTRL_WS_RE.sub(" ", cleaned)
+    cleaned = _MULTI_SPACE_RE.sub(" ", cleaned).strip()
+    if not cleaned and raw.strip():
+        return "/* */"
+    return cleaned
+```
+
+```python
+def generate_sliding_windows(
+    text: str, window_size: int = 200, stride: int = 100
+) -> list[str]:
+    if window_size < 1:
+        raise ValueError(f"window_size must be >= 1, got {window_size!r}.")
+    if stride < 1:
+        raise ValueError(f"stride must be >= 1, got {stride!r}.")
+    s = "" if text is None else str(text)
+    if len(s) <= window_size:
+        return [s]
+
+    windows: list[str] = []
+    max_start = len(s) - window_size
+    pos = 0
+    while pos < max_start:
+        windows.append(s[pos : pos + window_size])
+        pos += stride
+    windows.append(s[max_start:])
+    return windows
+```
+
+**توضیح:**
+این دو تابع برای مقابله با پنهان‌سازی (obfuscation) و پر کردن کوئری با متن عادی (good-word padding) اضافه شدن. نکته مهم معماری اینه که هیچ تابع سفارشی به وکتورایزر `scikit-learn` وصل نمی‌شه تا فایل `vectorizer.joblib` صددرصد از اشیاء استاندارد باقی بمونه. `normalize_sql_query` قبل از بردارسازی، یک دور درصد-دیکدینگ URL انجام می‌ده (بدون دست زدن به `+`)، کامنت‌های بسته‌ای که وسط کلیدواژه‌های SQL اومدن (مثل `UnI/*Fk**/ON`) رو به هم می‌چسبونه و بقیه کامنت‌های بسته رو به فاصله تبدیل می‌کنه، نشانه کامنت‌های خطی و هشت رو نگه می‌داره و دنباله‌شون رو پاک می‌کنه و در نهایت فاصله‌های کنترلی رو یکدست می‌کنه. تابع `generate_sliding_windows` هم کوئری‌های طولانی‌تر از `window_size` رو به پنجره‌های هم‌پوشان همراه با پنجره دقیق انتهایی تقسیم می‌کنه تا حمله مخفی‌شده در انتهای کوئری از دست نره.
+
+---
+
+### ۶. خواندن دیتاست و ساخت خط لوله استخراج ویژگی
+**فایل و بخش روی صفحه:** `ml/preprocess.py` (توابع `load_dataset` خطوط ۱۵۶ تا ۱۷۰، `_build_word_vectorizer` / `_build_char_vectorizer` خطوط ۱۷۳ تا ۲۰۴ و `build_vectorizer` خطوط ۲۱۸ تا ۲۵۶)
 
 ```python
 def load_dataset(path: str | Path) -> pd.DataFrame:
@@ -140,14 +214,6 @@ def load_dataset(path: str | Path) -> pd.DataFrame:
     return df.reset_index(drop=True)
 ```
 
-**توضیح:**
-تابع `load_dataset` مسیر فایل CSV رو می‌گیره و دیتافریم تمیز تحویل می‌ده. ستون‌های کوئری و برچسب رو پیدا می‌کنه، ردیف‌های خالی و ناقص رو حذف می‌کنه و برچسب‌ها رو به عدد صحیح تبدیل می‌کنه. خطاهای انکودینگ هم با جایگزینی کاراکتر مدیریت می‌شن تا خوندن دیتاست متوقف نشه.
-
----
-
-### ۶. ساخت خط لوله استخراج ویژگی
-**فایل و بخش روی صفحه:** `ml/preprocess.py` (تابع `build_vectorizer`، خطوط ۱۱۰ تا ۱۴۸)
-
 ```python
 def build_vectorizer(
     word_config: dict[str, Any] | None = None,
@@ -155,11 +221,6 @@ def build_vectorizer(
     combination_config: dict[str, Any] | None = None,
     feature_selection_config: dict[str, Any] | None = None,
 ) -> Pipeline:
-    """Construct the (unfitted) feature pipeline.
-
-    With no arguments, produces the exact default SQL-Sniffer pipeline:
-    FeatureUnion(word 1-2 gram + char_wb 3-5 gram) -> VarianceThreshold(0.0).
-    """
     word_cfg = {**DEFAULT_WORD_CONFIG, **(word_config or {})}
     char_cfg = {**DEFAULT_CHAR_CONFIG, **(char_config or {})}
     combo_cfg = {**DEFAULT_COMBINATION_CONFIG, **(combination_config or {})}
@@ -191,12 +252,12 @@ def build_vectorizer(
 ```
 
 **توضیح:**
-تابع `build_vectorizer` خط لوله استخراج ویژگی رو می‌سازه. حالت پیش‌فرض دو شاخه داره: شاخه کلمه‌ای که با الگوی توکن SQL یونی‌گرام و بای‌گرام کلمه‌ای می‌سازه، و شاخه کاراکتری با `char_wb` که ان‌گرام‌های سه تا پنج کاراکتری داخل مرز کلمه‌ها می‌سازه و در برابر تغییر شکل حمله مقاوم‌تره. خروجی این دو شاخه با `FeatureUnion` ترکیب می‌شه و در آخر `VarianceThreshold` با آستانه صفر فقط ویژگی‌های ثابت و بدون واریانس رو حذف می‌کنه تا ترکیب‌های کم‌تکرار ولی مهم باقی بمونن.
+تابع `load_dataset` فایل CSV رو می‌خونه، ردیف‌های خالی و ناقص رو حذف می‌کنه و برچسب‌ها رو به عدد صحیح تبدیل می‌کنه. تابع `build_vectorizer` هم خط لوله دو‌شاخه‌ای `FeatureUnion` و سپس `VarianceThreshold` رو می‌سازه؛ وقتی `sublinear_tf=True` باشه هم شاخه کلمه‌ای و هم شاخه کاراکتری هر دو به `TfidfVectorizer` سوئیچ می‌کنن تا مقیاس هر دو شاخه هم‌تراز باشه، و در حالت پیش‌فرض `CountVectorizer` باقی می‌مونه.
 
 ---
 
-### ۷. پارامترهای مدل و جلوگیری از نشت داده
-**فایل و بخش روی صفحه:** `ml/train_model.py` (خطوط ۴۱ تا ۵۴ و خطوط ۱۲۰ تا ۱۳۵)
+### ۷. پارامترهای مدل، جلوگیری از نشت داده و امتیازدهی پنجره‌ای
+**فایل و بخش روی صفحه:** `ml/train_model.py` (خطوط ۴۹ تا ۵۰، ۶۱ تا ۷۱، ۱۱۶ تا ۱۵۵ و ۲۱۴ تا ۲۳۸)
 
 ```python
 RANDOM_STATE = 42
@@ -219,37 +280,49 @@ def query_groups(queries):
 
 ```python
 def evaluate_holdout(train_df, *, word_config=None, char_config=None, combination_config=None,
-                     feature_selection_config=None, classifier_params=None, split_config=None, threshold=0.5):
+                     feature_selection_config=None, classifier_params=None, split_config=None,
+                     threshold=0.5, preprocessing_config=None, inference_config=None):
     queries, labels = train_df["Query"], train_df["Label"]
     sp = split_config or {}
     fold = 0 if sp.get("fold", 0) == "all" else sp.get("fold", 0)
     tr, te = _split_grouped_fold(
         queries, labels, sp.get("n_splits", 5), fold, sp.get("shuffle", True), sp.get("random_state", RANDOM_STATE)
     )
+    prep_cfg = _normalize_preprocessing_config(preprocessing_config)
+    inf_cfg = _normalize_inference_config(inference_config)
     vec = build_vectorizer(word_config=word_config, char_config=char_config,
                            combination_config=combination_config, feature_selection_config=feature_selection_config)
-    X_tr, X_te = vec.fit_transform(queries.iloc[tr]), vec.transform(queries.iloc[te])
+    tr_queries = normalize_queries(queries.iloc[tr]) if prep_cfg["normalize_sql"] else queries.iloc[tr]
+    X_tr = vec.fit_transform(tr_queries)
     clf = LogisticRegression(**(classifier_params or CLASSIFIER_PARAMS)).fit(X_tr, labels.iloc[tr])
-    preds, _ = _predict_with_threshold(clf, X_te, threshold)
+    y_score, fallback, _ = score_queries(
+        clf, vec, queries.iloc[te],
+        normalize_sql=prep_cfg["normalize_sql"],
+        sliding_window=inf_cfg["sliding_window"],
+    )
+    preds = fallback if y_score is None else [1 if float(s) >= threshold else 0 for s in y_score]
     res = _scores(labels.iloc[te], preds)
     res.update(train_size=int(len(tr)), test_size=int(len(te)))
     return res
 ```
 
 **توضیح:**
-فایل `train_model.py` آموزش و ارزیابی مدل رو انجام می‌ده. طبقه‌بند پروژه رگرسیون لجستیک هست با ضریب منظم‌سازی `4.0`، حل‌کننده `liblinear`، حداکثر هزار تکرار و وزن‌دهی متوازن کلاس‌ها. تابع `query_groups` کوئری‌ها رو با کوچک کردن حروف، یکدست کردن فاصله‌ها و نرمال‌سازی فاصله دور اپراتورهای SQL (مثل `1=1` و `1 = 1`) نرمال می‌کنه تا توی `evaluate_holdout` وقتی داده با `StratifiedGroupKFold` به پنج بخش تقسیم می‌شه، کوئری‌های تکراری و هم‌قالب هم‌زمان توی آموزش و آزمون نیفتن و نشت داده اتفاق نیفته. وکتورایزر و مدل هم فقط روی بخش آموزش فیت می‌شن.
+فایل `train_model.py` آموزش و ارزیابی مدل رو انجام می‌ده. تابع `query_groups` بدون تغییر مونده تا حذف تکراری‌های `unseen-only` بین همه آزمایش‌ها کاملاً قابل مقایسه باشه؛ این تابع کوئری‌ها رو با کوچک کردن حروف، یکدست کردن فاصله‌ها و نرمال‌سازی فاصله دور اپراتورهای SQL (مثل `1=1` و `1 = 1`) گروه‌بندی می‌کنه تا موقع تقسیم `StratifiedGroupKFold` نشت داده رخ نده. در `evaluate_holdout` هم وقتی `normalize_sql` فعاله کوئری‌های آموزش قبل از `fit_transform` نرمال می‌شن و بخش آزمون با تابع مشترک `score_queries` (با پشتیبانی از `sliding_window` و دسته‌بندی `window_batch_size=10_000`) امتیازدهی می‌شه.
 
 ---
 
 ### ۸. جریان آموزش و ذخیره خروجی‌ها
-**فایل و بخش روی صفحه:** `ml/train_model.py` (تابع `run_training`، خطوط ۱۷۷ تا ۲۲۳)
+**فایل و بخش روی صفحه:** `ml/train_model.py` (تابع `run_training`، خطوط ۲۸۴ تا ۳۴۷)
 
 ```python
     t0 = time.time()
     train_df = load_dataset(train_path)
     print(f"train (exp1): {len(train_df):,} rows  {train_df['Label'].value_counts().to_dict()}")
-    exp1 = evaluate_holdout(train_df, word_config=word_cfg, char_config=char_cfg, combination_config=combo_cfg,
-                            feature_selection_config=fs_cfg, classifier_params=clf_params, split_config=split_cfg, threshold=threshold)
+    exp1 = evaluate_holdout(
+        train_df, word_config=word_cfg, char_config=char_cfg, combination_config=combo_cfg,
+        feature_selection_config=fs_cfg, classifier_params=clf_params, split_config=split_cfg,
+        threshold=threshold, preprocessing_config=prep_cfg, inference_config=inf_cfg,
+    )
     _print_block("Experiment 1: within-distribution (grouped holdout)", exp1)
 
     eval_df = load_dataset(eval_path)
@@ -257,11 +330,17 @@ def evaluate_holdout(train_df, *, word_config=None, char_config=None, combinatio
 
     vectorizer = build_vectorizer(word_config=word_cfg, char_config=char_cfg,
                                   combination_config=combo_cfg, feature_selection_config=fs_cfg)
-    X_all, y_all = vectorizer.fit_transform(train_df["Query"]), train_df["Label"].to_numpy()
+    fit_queries = normalize_queries(train_df["Query"]) if prep_cfg["normalize_sql"] else train_df["Query"]
+    X_all, y_all = vectorizer.fit_transform(fit_queries), train_df["Label"].to_numpy()
     model = LogisticRegression(**clf_params).fit(X_all, y_all)
 
-    Xe, ye = vectorizer.transform(eval_df["Query"]), eval_df["Label"].to_numpy()
-    pred_full, _ = _predict_with_threshold(model, Xe, threshold)
+    ye = eval_df["Label"].to_numpy()
+    y_score, fallback, _ = score_queries(
+        model, vectorizer, eval_df["Query"],
+        normalize_sql=prep_cfg["normalize_sql"],
+        sliding_window=inf_cfg["sliding_window"],
+    )
+    pred_full = fallback if y_score is None else [1 if float(s) >= threshold else 0 for s in y_score]
     exp2_full = _scores(ye, pred_full)
     _print_block(f"Experiment 2: full {eval_path.name}", exp2_full)
 
@@ -276,19 +355,31 @@ def evaluate_holdout(train_df, *, word_config=None, char_config=None, combinatio
 ```
 
 ```python
-    print(f"\nSaved outputs to {out_dir} ({time.time() - t0:.1f}s):")
-    print(f"  model      -> {model_out}")
-    print(f"  vectorizer -> {vec_out}")
-    print(f"  metrics    -> {metrics_out}")
+    metrics = {
+        "generated_at": _utc_now_iso(), "sklearn_version": sklearn.__version__,
+        "model": "LogisticRegression", "model_params": clf_params, "threshold": threshold,
+        "preprocessing": prep_cfg,
+        "inference": inf_cfg,
+        "features": {
+            "n_features": int(X_all.shape[1]),
+            "vectorizer": describe_vectorizer(
+                word_config=word_cfg, char_config=char_cfg,
+                feature_selection_config=fs_cfg, preprocessing_config=prep_cfg,
+            ),
+        },
+        "datasets": {"train": train_meta, "eval": eval_meta, "overlap_note": overlap_note},
+        "experiment_1": exp1, "experiment_2_full": exp2_full, "experiment_2_unseen": exp2_unseen,
+        "headline": _headline_from_scores(exp2_unseen, exp2_full),
+    }
 ```
 
 **توضیح:**
-توی `run_training` اول دیتاست آموزش خونده می‌شه و آزمایش اول اجرا می‌شه. بعد دیتاست ارزیابی مستقل خونده می‌شه، وکتورایزر و مدل نهایی روی صددرصد داده آموزش فیت می‌شن و آزمایش دوم در دو حالت حساب می‌شه: یک بار روی کل دیتاست ارزیابی و یک بار با `_compute_unseen_scores` فقط روی کوئری‌هایی که توی داده آموزش نبودن. اگر از حالت پیش‌فرض استفاده کنیم خروجی‌ها توی `ml/artifacts` ذخیره می‌شن و اگر `--train-dataset` بدیم توی یک پوشه زمان‌دار زیر `ml/results` نوشته می‌شن تا مدل اصلی بازنویسی نشه. در آخر هم مسیر دقیق همه خروجی‌ها توی ترمینال چاپ می‌شه.
+توی `run_training` بعد از اجرای آزمایش اول، مدل نهایی روی کل دیتاست آموزش (در صورت فعال بودن نرمال‌سازی، روی کوئری‌های نرمال‌شده) آموزش داده می‌شه و آزمایش دوم در دو حالت کامل و `unseen-only` با `score_queries` و آستانه `threshold` محاسبه می‌شه. در آخر علاوه‌بر مدل و وکتورایزر استاندارد، مقادیر `threshold`، `preprocessing` و `inference` هم توی `metrics.json` ذخیره می‌شن تا بک‌اند و حالت `--evaluate-only` دقیقاً از همون تنظیمات استفاده کنن.
 
 ---
 
 ### ۹. حالت ارزیابی بدون آموزش مجدد
-**فایل و بخش روی صفحه:** `ml/train_model.py` (تابع `run_evaluate_only`، خطوط ۲۳۵ تا ۲۷۱)
+**فایل و بخش روی صفحه:** `ml/train_model.py` (تابع `run_evaluate_only`، خطوط ۳۶۹ تا ۳۹۳)
 
 ```python
 def run_evaluate_only(eval_path: Path) -> None:
@@ -299,39 +390,64 @@ def run_evaluate_only(eval_path: Path) -> None:
     t0 = time.time()
     model, vectorizer = joblib.load(MODEL_PATH), joblib.load(VECTORIZER_PATH)
     base_metrics = json.loads(METRICS_PATH.read_text(encoding="utf-8")) if METRICS_PATH.is_file() else None
+    threshold = _read_threshold(base_metrics)
+    prep_cfg = _read_preprocessing_config(base_metrics)
+    inf_cfg = _read_inference_config(base_metrics)
 
     eval_df = load_dataset(eval_path)
-    Xe, ye = vectorizer.transform(eval_df["Query"]), eval_df["Label"].to_numpy()
-    pred_full = model.predict(Xe)
+    ye = eval_df["Label"].to_numpy()
+    y_score, fallback, Xe = score_queries(
+        model, vectorizer, eval_df["Query"],
+        normalize_sql=prep_cfg["normalize_sql"],
+        sliding_window=inf_cfg["sliding_window"],
+    )
+    pred_full = fallback if y_score is None else [1 if float(s) >= threshold else 0 for s in y_score]
     exp2_full = _scores(ye, pred_full)
-    _print_block(f"Evaluate-only: full {eval_path.name}", exp2_full)
+    _print_block(f"Evaluate-only: full {eval_path.name} (threshold={threshold})", exp2_full)
 
     exp2_unseen, overlap_note = _compute_unseen_scores(eval_df, ye, pred_full, _locate_reference_train(base_metrics))
-    _print_block("Evaluate-only: UNSEEN-only", exp2_unseen)
+    _print_block(f"Evaluate-only: UNSEEN-only (threshold={threshold})", exp2_unseen)
 ```
 
 **توضیح:**
-حالت `--evaluate-only` فقط مدل و وکتورایزر ذخیره‌شده رو بارگذاری می‌کنه و هیچ `fit` یا آموزش مجددی انجام نمی‌ده؛ فقط `transform` و پیش‌بینی اجرا می‌شه. نتیجه رو هم توی یک پوشه زمان‌دار `test...` زیر `ml/results` می‌نویسه و مسیرش رو چاپ می‌کنه. اگر دیتاست آموزش مرجع برای حذف تکراری‌ها پیدا نشه، به‌جای ساختن عدد جعلی وضعیت بخش `unseen-only` رو `unavailable` ثبت می‌کنه.
+حالت `--evaluate-only` هیچ `fit` یا آموزش مجددی انجام نمی‌ده و به آرتیفکت‌های اصلی دست نمی‌زنه. علاوه بر بارگذاری مدل و وکتورایزر، حالا `threshold`، `preprocessing` و `inference` رو هم از `metrics.json` می‌خونه (با مقدار پیش‌فرض `0.5` و خاموش بودن دفاع‌ها اگر موجود نباشن) و با همون `score_queries` ارزیابی می‌کنه تا نتیجه کاملاً با بک‌اند و زمان آموزش هم‌خوان باشه.
 
 ---
 
 ### ۱۰. نتایج واقعی ذخیره‌شده در `metrics.json`
-**فایل و بخش روی صفحه:** `ml/artifacts/metrics.json` (خطوط ۱ تا ۷۳)
+**فایل و بخش روی صفحه:** `ml/artifacts/metrics.json` (خطوط ۱ تا ۹۰)
 
 ```json
 {
-  "generated_at": "2026-12-30T20:17:53Z",
-  "sklearn_version": "1.2.1",
+  "generated_at": "2027-01-01T00:27:16Z",
+  "sklearn_version": "1.8.0",
   "model": "LogisticRegression",
   "model_params": {
-    "C": 4.0,
+    "C": 1.0,
     "solver": "liblinear",
     "max_iter": 1000,
-    "class_weight": "balanced"
+    "class_weight": "balanced",
+    "penalty": "l2",
+    "l1_ratio": null,
+    "tol": 0.0001,
+    "fit_intercept": true,
+    "dual": false,
+    "random_state": 42
+  },
+  "threshold": 0.35,
+  "preprocessing": {
+    "normalize_sql": true
+  },
+  "inference": {
+    "sliding_window": {
+      "enabled": true,
+      "window_size": 200,
+      "stride": 100
+    }
   },
   "features": {
-    "n_features": 80650,
-    "vectorizer": "FeatureUnion(word 1-2 gram + char_wb 3-5 gram) -> VarianceThreshold"
+    "n_features": 108568,
+    "vectorizer": "sql_norm -> FeatureUnion(word-tfidf 1-2 gram + char_wb-tfidf 2-5 gram) -> VarianceThreshold"
   },
   "datasets": {
     "train": {
@@ -342,83 +458,86 @@ def run_evaluate_only(eval_path: Path) -> None:
       "file": "eval-test.csv",
       "rows": 148324
     },
-    "overlap_note": "unseen-only excludes queries that match training after lowercasing and normalizing whitespace"
+    "overlap_note": "unseen-only excludes queries matching training after lowercasing, whitespace, and operator-spacing normalization"
   },
   "experiment_1": {
-    "accuracy": 99.63,
-    "precision": 99.69,
-    "recall": 99.3,
-    "f1": 99.5,
-    "confusion_matrix": { "tn": 3892, "fp": 7, "fn": 16, "tp": 2266 },
-    "samples": 6181,
-    "train_size": 24737,
-    "test_size": 6181
+    "accuracy": 99.6,
+    "precision": 99.52,
+    "recall": 99.38,
+    "f1": 99.45,
+    "confusion_matrix": { "tn": 3897, "fp": 11, "fn": 14, "tp": 2262 },
+    "samples": 6184,
+    "train_size": 24734,
+    "test_size": 6184
   },
   "experiment_2_full": {
-    "accuracy": 92.36,
-    "precision": 98.74,
-    "recall": 86.53,
-    "f1": 92.23,
-    "confusion_matrix": { "tn": 69715, "fp": 860, "fn": 10471, "tp": 67278 },
+    "accuracy": 95.92,
+    "precision": 99.87,
+    "recall": 92.33,
+    "f1": 95.95,
+    "confusion_matrix": { "tn": 70482, "fp": 93, "fn": 5960, "tp": 71789 },
     "samples": 148324
   },
   "experiment_2_unseen": {
-    "accuracy": 89.39,
-    "precision": 98.14,
-    "recall": 81.21,
-    "f1": 88.87,
-    "confusion_matrix": { "tn": 50133, "fp": 857, "fn": 10450, "tp": 45161 },
+    "accuracy": 94.39,
+    "precision": 99.85,
+    "recall": 89.39,
+    "f1": 94.33,
+    "confusion_matrix": { "tn": 50914, "fp": 76, "fn": 5903, "tp": 49708 },
     "samples": 106601
   },
   "headline": {
-    "accuracy": 89.39,
-    "precision": 98.14,
-    "recall": 81.21,
-    "f1": 88.87
+    "accuracy": 94.39,
+    "precision": 99.85,
+    "recall": 89.39,
+    "f1": 94.33
   }
 }
 ```
 
 **توضیح:**
-این فایل خروجی آموزش هست که داشبورد هم همه‌ی اعداد و مشخصات مدلش رو مستقیم از همین‌جا می‌خونه. می‌بینید که مدل ذخیره‌شده `80,650` ویژگی داره و با `scikit-learn` نسخه `1.2.1` ذخیره شده. دیتاست آموزش `30,918` ردیف و دیتاست ارزیابی مستقل `148,324` ردیف داره. روی آزمایش اول با `6,181` نمونه، دقت `99.63` درصد و F1 برابر `99.5` درصد به دست اومده. روی آزمایش دوم در حالت سخت‌گیرانه‌تر یعنی فقط نمونه‌های دیده‌نشده با `106,601` نمونه، دقت `89.39`، دقت مثبت `98.14`، بازیابی `81.21` و F1 برابر `88.87` درصد هست و `10,450` حمله هم از دست رفته. همین عددهای `headline` توی داشبورد نمایش داده می‌شن.
+این خروجی آخرین مدل آموزش‌دیده با `ml/config_final_v2_robust.json` و `scikit-learn` نسخه `1.8.0` هست. مدل رگرسیون لجستیک با `C=1.0`، جریمه `l2`، حل‌کننده `liblinear` و `class_weight="balanced"` روی `108,568` ویژگی از ترکیب TF-IDF کلمه‌ای (`1-2` گرام) و کاراکتری (`2-5` گرام) آموزش دیده و هر دو دفاع یعنی `normalize_sql` و `sliding_window` (پنجره `200` با گام `100`) همراه آستانه `0.35` فعالن. روی آزمایش اول (`6,184` نمونه)، دقت `99.6`، دقت مثبت `99.52`، بازیابی `99.38` و F1 برابر `99.45` درصده. روی آزمایش دوم کامل (`148,324` نمونه)، F1 برابر `95.95` درصد و روی حالت سخت‌گیرانه `unseen-only` (`106,601` نمونه)، دقت `94.39`، دقت مثبت `99.85`، بازیابی `89.39` و F1 برابر `94.33` درصده؛ خطای مثبت کاذب فقط `76` مورد و حمله‌های از دست رفته `5,903` مورد هست. همین بخش `headline` توی داشبورد نمایش داده می‌شه.
 
 ---
 
-### ۱۱. ابزار مستقل توسعه (`quick_test.py`)
-**فایل و بخش روی صفحه:** `ml/results/config.json.example` (خطوط ۱ تا ۱۵ و ۴۹ تا ۵۴) و ترمینال
+### ۱۱. ابزار مستقل توسعه (`quick_test.py`) و کانفیگ نهایی
+**فایل و بخش روی صفحه:** `ml/config.json.example` (خطوط ۳۶ تا ۶۷)، `ml/config_final_v2_robust.json` و ترمینال
 
 ```json
-  "split": {
-    "n_splits": 5,
-    "fold": 0,
-    "shuffle": true,
-    "random_state": 42
-  },
-  "classifier": {
-    "algorithm": "logistic_regression",
-    "params": {
-      "C": [0.5, 1.0, 4.0],
-      "solver": ["liblinear", "lbfgs"],
-      "max_iter": [1000],
-      "class_weight": ["balanced", null]
-    }
-  },
+    "char": {
+      "enabled": [true], // true | false
+      "analyzer": ["char_wb"], // "char" | "char_wb"
+      "ngram_range": [[3, 5]], // [min_n, max_n] positive ints (e.g. [2, 4], [3, 5], [3, 6])
+      "min_df": [3], // int >= 1 or float in (0, 1] (e.g. 2, 3, 5, 0.001)
+      "max_df": [1.0], // int >= 1 or float in (0, 1] (e.g. 0.85, 0.95, 1.0)
+      "max_features": [60000], // int >= 1 | null (e.g. 30000, 60000, null)
+      "binary": [false], // false | true
+      "sublinear_tf": [false] // false | true (true switches char branch to TfidfVectorizer)
+    },
 ```
 
 ```json
   "evaluation": {
-    "metrics": ["accuracy", "precision", "recall", "f1", "roc_auc", "pr_auc"],
-    "primary_metric": "f1",
-    "threshold": [0.35, 0.5]
+    "metrics": ["accuracy", "precision", "recall", "f1", "roc_auc", "pr_auc"], // any non-empty subset of these 6
+    "primary_metric": "f1", // any metric included in evaluation.metrics
+    "threshold": [0.35, 0.5] // float or list strictly in (0, 1) (e.g. 0.3, 0.35, 0.4, 0.5, 0.6)
+  },
+  "validation": {
+    "enabled": false, // false | true
+    "path": "data/val_sql_dataset.csv", // CSV path string (required when enabled=true) | null
+    "unseen_only": true, // true | false
+    "primary_metric": "f1", // any metric in evaluation.metrics | null (defaults to evaluation.primary_metric)
+    "threshold": [0.3, 0.35, 0.4, 0.5] // float or list strictly in (0, 1) | null (defaults to evaluation.threshold)
   }
 ```
 
 ```bash
-python ml/quick_test.py --config ml/results/config.json.example
+python ml/quick_test.py --config ml/config.json.example
+python ml/train_model.py --config ml/config_final_v2_robust.json
 ```
 
 **توضیح:**
-برای مرحله توسعه و مقایسه ترکیب‌های مختلف پارامتر، یه اسکریپت جدا به اسم `ml/quick_test.py` ساختم تا `train_model.py` سبک و تمیز بمونه و بعداً هم راحت قابل حذف باشه. توی فایل کانفیگ JSON می‌تونید چند مقدار برای پارامترهای مدل، ویژگی‌ها و حتی آستانه تصمیم مثل `0.35` و `0.5` بذارید. اگر `fold` عدد باشه روی یک fold سریع تست می‌کنه و اگر `"all"` باشه روی کل پنج fold میانگین و انحراف معیار می‌گیره، بدون اینکه مدل‌های آزمایشی رو ذخیره کنه یا به `ml/artifacts` دست بزنه. خروجی‌هاش یعنی `config.json`، `results.csv` و `metrics.json` داخل پوشه زمان‌دار `qt...` زیر `ml/results` نوشته می‌شن.
+اسکریپت `ml/quick_test.py` برای مقایسه سریع ترکیب‌های مختلف مدل، ویژگی‌ها، `preprocessing`، `inference` و آستانه‌ها طراحی شده، بدون اینکه به `ml/artifacts` دست بزنه. نسخه جدیدش نوار پیشرفت زنده داخل ترمینال داره، کامنت‌های `//` رو توی JSON پشتیبانی می‌کنه، برای کاهش مصرف رم فقط یک وکتورایزر فعال در حافظه نگه می‌داره، امتیازهای مدل رو برای مقایسه چند آستانه کش می‌کنه و از دیتاست `validation` مستقل با فیلتر `unseen_only` هم پشتیبانی می‌کنه. خروجی مدل فعلی پروژه هم از کانفیگ تک‌مقداره `ml/config_final_v2_robust.json` ساخته شده.
 
 ---
 
@@ -515,7 +634,7 @@ def scan():
 ---
 
 ### ۱۴. اندپوینت‌های ریست، رویدادها و آمار
-**فایل و بخش روی صفحه:** `backend/app.py` (خطوط ۱۰۶ تا ۱۳۳)
+**فایل و بخش روی صفحه:** `backend/app.py` (خطوط ۱۰۶ تا ۱۳۴)
 
 ```python
 @app.post("/api/reset")
@@ -523,6 +642,7 @@ def reset():
     global _metrics_cache
     cleared = database.clear_events()
     _metrics_cache = _load_metrics()
+    detection.reload_threshold()
     return jsonify(status="ok", cleared=cleared)
 
 
@@ -549,15 +669,15 @@ def stats():
 ```
 
 **توضیح:**
-اندپوینت `reset` همه رویدادها رو پاک می‌کنه و همون‌جا کش `metrics.json` رو هم از دیسک تازه می‌کنه. توی `events` مقدار `limit` داخل `try/except` تبدیل به عدد می‌شه؛ اگه نامعتبر یا کمتر از یک باشه خطای `400` می‌ده و روی حداکثر `500` محدود می‌شه. اندپوینت `stats` هم آمار تجمیعی رو از دیتابیس می‌گیره و بخش `headline` رو از کش متریک‌ها بهش اضافه می‌کنه.
+اندپوینت `reset` همه رویدادها رو پاک می‌کنه، کش `metrics.json` رو از دیسک تازه می‌کنه و با `detection.reload_threshold()` تنظیمات آستانه، نرمال‌سازی و پنجره لغزان رو هم دوباره می‌خونه. توی `events` مقدار `limit` داخل `try/except` تبدیل به عدد می‌شه؛ اگه نامعتبر یا کمتر از یک باشه خطای `400` می‌ده و روی حداکثر `500` محدود می‌شه. اندپوینت `stats` هم آمار تجمیعی رو از دیتابیس می‌گیره و بخش `headline` رو از کش متریک‌ها بهش اضافه می‌کنه.
 
 ---
 
 ### ۱۵. سرویس تشخیص (`detection.py`)
-**فایل و بخش روی صفحه:** `backend/detection.py` (خطوط ۱۳ تا ۴۰ و خطوط ۵۷ تا ۷۷)
+**فایل و بخش روی صفحه:** `backend/detection.py` (خطوط ۲۱، ۳۶ تا ۹۹ و ۱۱۰ تا ۱۶۶)
 
 ```python
-THRESHOLD = 0.5
+DEFAULT_THRESHOLD = 0.5
 ```
 
 ```python
@@ -574,10 +694,60 @@ def _load():
 ```
 
 ```python
-def _attack_scores(queries: list[str]):
+@lru_cache(maxsize=1)
+def _load_inference_settings() -> dict:
+    default_sw = DEFAULT_INFERENCE_CONFIG["sliding_window"]
+    settings: dict = {
+        "threshold": DEFAULT_THRESHOLD,
+        "normalize_sql": bool(DEFAULT_PREPROCESSING_CONFIG["normalize_sql"]),
+        "sliding_window": dict(default_sw),
+    }
+    if not METRICS_PATH.exists():
+        return settings
+    ...
+```
+
+```python
+def classify_attack_type(query: str) -> str:
+    raw = "" if query is None else str(query)
+    normalized = normalize_sql_query(raw)
+    for label, pattern in _ATTACK_PATTERNS:
+        if pattern.search(normalized):
+            return label
+    if normalized != raw:
+        for label, pattern in _ATTACK_PATTERNS:
+            if pattern.search(raw):
+                return label
+    return "Generic / Obfuscated"
+
+
+def _attack_scores(queries: list[str]) -> list[float]:
+    settings = _load_inference_settings()
     model, vectorizer = _load()
     positive_column = list(model.classes_).index(1)
-    return model.predict_proba(vectorizer.transform(queries))[:, positive_column]
+    proc = [normalize_sql_query(q) for q in queries] if settings["normalize_sql"] else list(queries)
+    scores = [
+        float(s)
+        for s in model.predict_proba(vectorizer.transform(proc))[:, positive_column]
+    ]
+    sw = settings["sliding_window"]
+    if sw["enabled"]:
+        ws = int(sw["window_size"])
+        st = int(sw["stride"])
+        win_pairs: list[tuple[int, str]] = []
+        for idx, text in enumerate(proc):
+            if len(text) > ws:
+                for win in generate_sliding_windows(text, window_size=ws, stride=st):
+                    win_pairs.append((idx, win))
+        if win_pairs:
+            win_scores = model.predict_proba(
+                vectorizer.transform([w for _, w in win_pairs])
+            )[:, positive_column]
+            for (parent_idx, _), ws_score in zip(win_pairs, win_scores):
+                val = float(ws_score)
+                if val > scores[parent_idx]:
+                    scores[parent_idx] = val
+    return scores
 
 
 def detect(query: str) -> dict:
@@ -587,7 +757,7 @@ def detect(query: str) -> dict:
     """
     query = "" if query is None else str(query)
     proba = float(_attack_scores([query])[0])
-    prediction = int(proba >= THRESHOLD)
+    prediction = int(proba >= get_threshold())
     return {
         "query": query,
         "prediction": prediction,
@@ -598,7 +768,7 @@ def detect(query: str) -> dict:
 ```
 
 **توضیح:**
-فایل `detection.py` سرویس تشخیص پروژه هست. مدل و وکتورایزر با `lru_cache` فقط یک بار بارگذاری و در حافظه کش می‌شن تا در هر درخواست از دیسک خونده نشن. تابع `detect` احتمال کلاس حمله رو از مدل می‌گیره و با آستانه `0.5` مقایسه می‌کنه. حکم نهایی همیشه از مدل ماشین‌لرنینگ میاد و الگوهای رجکس داخل این فایل فقط بعد از مشکوک تشخیص داده شدن، برای برچسب خوانای نوع حمله استفاده می‌شن.
+فایل `detection.py` سرویس تشخیص پروژه هست. مدل و وکتورایزر با `lru_cache` یک بار بارگذاری می‌شن و `_load_inference_settings` هم `threshold`، `normalize_sql` و `sliding_window` رو مستقیم از `metrics.json` می‌خونه و کش می‌کنه (با آستانه پیش‌فرض `0.5` در نبود فایل). توی `_attack_scores` اگر نرمال‌سازی فعال باشه کوئری قبل از بردارسازی پاک‌سازی می‌شه و اگر پنجره لغزان فعال باشه برای کوئری‌های طولانی‌تر از `window_size` همه پنجره‌ها یکجا امتیازدهی و بیشینه احتمال انتخاب می‌شه. تابع `classify_attack_type` هم اول متن نرمال‌شده رو با الگوهای رجکس چک می‌کنه تا حمله‌هایی که با کامنت تیکه‌تیکه شدن مثل `UnI/*Fk**/ON sElECT` درست با برچسب `Union-based` دسته‌بندی بشن.
 
 ---
 
@@ -903,6 +1073,6 @@ VERSION = "1.0.0"
 **توضیح:**
 در انتها فایل `config.py` تنظیمات مرکزی پروژه هست و همه بخش‌ها مسیرها و تنظیمات رو از همین‌جا می‌خونن. پوشه‌های لاگ، زمان اجرا، آرتیفکت‌ها و نتایج موقع بارگذاری ساخته می‌شن تا مسیرها همیشه آماده باشن. میزبان و پورت هم از فایل `.env` خونده می‌شن و پیش‌فرضشون آدرس محلی و پورت پنج هزار هست.
 
-توضیح کدهای پروژه همین‌جا کامل می‌شه: از پیش‌پردازش، آموزش و فایل متریک‌ها شروع کردیم، بعد ابزار `quick_test`، سرویس API و تشخیص، دیتابیس و مانیتور لاگ رو دیدیم، و در آخر داشبورد و تنظیمات مرکزی رو بررسی کردیم. ممنون از توجهتون.
+توضیح کدهای پروژه همین‌جا کامل می‌شه: از پیش‌پردازش، نرمال‌سازی SQL، پنجره لغزان، آموزش و فایل متریک‌ها شروع کردیم، بعد ابزار `quick_test` و کانفیگ `config_final_v2_robust.json`، سرویس API و تشخیص هوشمند، دیتابیس و مانیتور لاگ رو دیدیم، و در آخر داشبورد و تنظیمات مرکزی رو بررسی کردیم. ممنون از توجهتون.
 
 
