@@ -10,6 +10,12 @@ import joblib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from config import METRICS_PATH, MODEL_PATH, VECTORIZER_PATH  # noqa: E402
+from ml.preprocess import (  # noqa: E402
+    DEFAULT_INFERENCE_CONFIG,
+    DEFAULT_PREPROCESSING_CONFIG,
+    generate_sliding_windows,
+    normalize_sql_query,
+)
 
 # Fallback verdict threshold on P(malicious) when metrics.json does not specify one.
 DEFAULT_THRESHOLD = 0.5
@@ -40,26 +46,57 @@ def _load():
 
 
 @lru_cache(maxsize=1)
-def _load_threshold() -> float:
+def _load_inference_settings() -> dict:
+    default_sw = DEFAULT_INFERENCE_CONFIG["sliding_window"]
+    settings: dict = {
+        "threshold": DEFAULT_THRESHOLD,
+        "normalize_sql": bool(DEFAULT_PREPROCESSING_CONFIG["normalize_sql"]),
+        "sliding_window": dict(default_sw),
+    }
     if not METRICS_PATH.exists():
-        return DEFAULT_THRESHOLD
+        return settings
     try:
         data = json.loads(METRICS_PATH.read_text(encoding="utf-8"))
-        raw = data.get("threshold") if isinstance(data, dict) else None
-        if isinstance(raw, (int, float)) and not isinstance(raw, bool) and 0.0 < float(raw) < 1.0:
-            return float(raw)
+        if not isinstance(data, dict):
+            return settings
+        raw_thr = data.get("threshold")
+        if isinstance(raw_thr, (int, float)) and not isinstance(raw_thr, bool) and 0.0 < float(raw_thr) < 1.0:
+            settings["threshold"] = float(raw_thr)
+        raw_prep = data.get("preprocessing")
+        if isinstance(raw_prep, dict) and isinstance(raw_prep.get("normalize_sql"), bool):
+            settings["normalize_sql"] = raw_prep["normalize_sql"]
+        raw_inf = data.get("inference")
+        raw_sw = raw_inf.get("sliding_window") if isinstance(raw_inf, dict) else None
+        if isinstance(raw_sw, dict):
+            enabled = raw_sw.get("enabled", default_sw["enabled"])
+            ws = raw_sw.get("window_size", default_sw["window_size"])
+            st = raw_sw.get("stride", default_sw["stride"])
+            if (
+                isinstance(enabled, bool)
+                and isinstance(ws, int) and not isinstance(ws, bool) and ws >= 20
+                and isinstance(st, int) and not isinstance(st, bool) and 1 <= st <= ws
+            ):
+                settings["sliding_window"] = {
+                    "enabled": enabled,
+                    "window_size": ws,
+                    "stride": st,
+                }
     except (OSError, ValueError):
         pass
-    return DEFAULT_THRESHOLD
+    return settings
+
+
+def _load_threshold() -> float:
+    return _load_inference_settings()["threshold"]
 
 
 def get_threshold() -> float:
-    return _load_threshold()
+    return _load_inference_settings()["threshold"]
 
 
 def reload_threshold() -> float:
-    _load_threshold.cache_clear()
-    return _load_threshold()
+    _load_inference_settings.cache_clear()
+    return _load_inference_settings()["threshold"]
 
 
 def model_loaded() -> bool:
@@ -71,16 +108,45 @@ def model_loaded() -> bool:
 
 
 def classify_attack_type(query: str) -> str:
+    raw = "" if query is None else str(query)
+    normalized = normalize_sql_query(raw)
     for label, pattern in _ATTACK_PATTERNS:
-        if pattern.search(query):
+        if pattern.search(normalized):
             return label
+    if normalized != raw:
+        for label, pattern in _ATTACK_PATTERNS:
+            if pattern.search(raw):
+                return label
     return "Generic / Obfuscated"
 
 
-def _attack_scores(queries: list[str]):
+def _attack_scores(queries: list[str]) -> list[float]:
+    settings = _load_inference_settings()
     model, vectorizer = _load()
     positive_column = list(model.classes_).index(1)
-    return model.predict_proba(vectorizer.transform(queries))[:, positive_column]
+    proc = [normalize_sql_query(q) for q in queries] if settings["normalize_sql"] else list(queries)
+    scores = [
+        float(s)
+        for s in model.predict_proba(vectorizer.transform(proc))[:, positive_column]
+    ]
+    sw = settings["sliding_window"]
+    if sw["enabled"]:
+        ws = int(sw["window_size"])
+        st = int(sw["stride"])
+        win_pairs: list[tuple[int, str]] = []
+        for idx, text in enumerate(proc):
+            if len(text) > ws:
+                for win in generate_sliding_windows(text, window_size=ws, stride=st):
+                    win_pairs.append((idx, win))
+        if win_pairs:
+            win_scores = model.predict_proba(
+                vectorizer.transform([w for _, w in win_pairs])
+            )[:, positive_column]
+            for (parent_idx, _), ws_score in zip(win_pairs, win_scores):
+                val = float(ws_score)
+                if val > scores[parent_idx]:
+                    scores[parent_idx] = val
+    return scores
 
 
 def detect(query: str) -> dict:

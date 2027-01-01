@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
+from urllib.parse import unquote
 
 import pandas as pd
 from sklearn.feature_extraction.text import CountVectorizer, TfidfVectorizer
@@ -43,12 +45,112 @@ DEFAULT_FEATURE_SELECTION_CONFIG: dict[str, Any] = {
     "threshold": 0.0,
 }
 
+DEFAULT_PREPROCESSING_CONFIG: dict[str, Any] = {
+    "normalize_sql": False,
+}
+
+DEFAULT_INFERENCE_CONFIG: dict[str, Any] = {
+    "sliding_window": {
+        "enabled": False,
+        "window_size": 200,
+        "stride": 100,
+    },
+}
+
+_SQL_KEYWORDS: frozenset[str] = frozenset({
+    "select", "union", "from", "where", "and", "or", "order", "group",
+    "having", "limit", "insert", "update", "delete", "drop", "create",
+    "alter", "table", "into", "values", "set", "all", "like", "null",
+    "sleep", "pg_sleep", "benchmark", "waitfor", "delay", "exec",
+    "execute", "declare", "cast", "convert", "concat", "char", "ascii",
+    "substring", "substr", "extractvalue", "updatexml",
+    "information_schema", "version", "database", "user", "distinct",
+    "between", "exists", "case", "when", "then", "else", "end", "dual",
+    "top",
+})
+
+_COMMENT_LEXER_RE = re.compile(
+    r"(/\*.*?\*/)|(--[^\r\n]*)|(#[^\r\n]*)|(/\*.*)", re.DOTALL
+)
+_CTRL_WS_RE = re.compile(r"[\x00-\x1f\x7f\xa0]+")
+_MULTI_SPACE_RE = re.compile(r"\s+")
+_LEFT_ALPHA_RE = re.compile(r"([A-Za-z]+)$")
+_RIGHT_ALPHA_RE = re.compile(r"([A-Za-z]+)")
+
 # Extensible registry so future feature selectors can be plugged in easily.
 _FEATURE_SELECTORS = {
     "variance_threshold": lambda cfg: VarianceThreshold(
         threshold=float(cfg.get("threshold", 0.0))
     ),
 }
+
+
+def normalize_sql_query(text: str) -> str:
+    """Apply serialization-safe SQL-aware normalization before vectorization.
+
+    Steps:
+    1. Single-pass URL percent-decoding when '%' is present (preserves '+').
+    2. Single-pass SQL comment lexer:
+       - closed /*...*/ rejoins split SQL keywords (e.g. UnI/*Fk**/ON -> UnION)
+         and otherwise becomes a single space (e.g. AND/**/1=1 -> AND 1=1);
+       - line/hash/unclosed comments keep their marker while stripping trailing text.
+    3. Normalize control/non-breaking whitespace and collapse repeated spaces.
+    4. Keep a non-empty placeholder ('/* */') when a non-empty input was purely comments.
+    """
+    raw = "" if text is None else str(text)
+    if not raw:
+        return ""
+
+    decoded = unquote(raw) if "%" in raw else raw
+
+    def _replace_comment(match: re.Match[str]) -> str:
+        if match.group(1) is not None:
+            left_slice = decoded[max(0, match.start() - 20) : match.start()]
+            right_slice = decoded[match.end() : match.end() + 20]
+            lm = _LEFT_ALPHA_RE.search(left_slice)
+            rm = _RIGHT_ALPHA_RE.match(right_slice)
+            if lm and rm and (lm.group(1) + rm.group(1)).lower() in _SQL_KEYWORDS:
+                return ""
+            return " "
+        if match.group(2) is not None:
+            return "--"
+        if match.group(3) is not None:
+            return "#"
+        return "/*"
+
+    cleaned = _COMMENT_LEXER_RE.sub(_replace_comment, decoded)
+    cleaned = _CTRL_WS_RE.sub(" ", cleaned)
+    cleaned = _MULTI_SPACE_RE.sub(" ", cleaned).strip()
+    if not cleaned and raw.strip():
+        return "/* */"
+    return cleaned
+
+
+def normalize_queries(queries: Iterable[str]) -> list[str]:
+    """Normalize an iterable of query strings using normalize_sql_query."""
+    return [normalize_sql_query(q) for q in queries]
+
+
+def generate_sliding_windows(
+    text: str, window_size: int = 200, stride: int = 100
+) -> list[str]:
+    """Split a long query into overlapping windows covering the full string including tail."""
+    if window_size < 1:
+        raise ValueError(f"window_size must be >= 1, got {window_size!r}.")
+    if stride < 1:
+        raise ValueError(f"stride must be >= 1, got {stride!r}.")
+    s = "" if text is None else str(text)
+    if len(s) <= window_size:
+        return [s]
+
+    windows: list[str] = []
+    max_start = len(s) - window_size
+    pos = 0
+    while pos < max_start:
+        windows.append(s[pos : pos + window_size])
+        pos += stride
+    windows.append(s[max_start:])
+    return windows
 
 
 def load_dataset(path: str | Path) -> pd.DataFrame:
@@ -158,11 +260,13 @@ def describe_vectorizer(
     word_config: dict[str, Any] | None = None,
     char_config: dict[str, Any] | None = None,
     feature_selection_config: dict[str, Any] | None = None,
+    preprocessing_config: dict[str, Any] | None = None,
 ) -> str:
     """Return a concise human-readable description of the configured feature pipeline."""
     word_cfg = {**DEFAULT_WORD_CONFIG, **(word_config or {})}
     char_cfg = {**DEFAULT_CHAR_CONFIG, **(char_config or {})}
     fs_cfg = {**DEFAULT_FEATURE_SELECTION_CONFIG, **(feature_selection_config or {})}
+    prep_cfg = {**DEFAULT_PREPROCESSING_CONFIG, **(preprocessing_config or {})}
 
     parts: list[str] = []
     if word_cfg.get("enabled", True):
@@ -179,4 +283,6 @@ def describe_vectorizer(
         method = fs_cfg.get("method", "variance_threshold")
         label = "VarianceThreshold" if method == "variance_threshold" else method
         desc += f" -> {label}"
+    if prep_cfg.get("normalize_sql"):
+        desc = f"sql_norm -> {desc}"
     return desc

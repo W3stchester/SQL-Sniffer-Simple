@@ -35,10 +35,13 @@ from ml.preprocess import (  # noqa: E402
     DEFAULT_CHAR_CONFIG,
     DEFAULT_COMBINATION_CONFIG,
     DEFAULT_FEATURE_SELECTION_CONFIG,
+    DEFAULT_INFERENCE_CONFIG,
+    DEFAULT_PREPROCESSING_CONFIG,
     DEFAULT_WORD_CONFIG,
     build_vectorizer,
     describe_vectorizer,
     load_dataset,
+    normalize_queries,
 )
 from ml.train_model import (  # noqa: E402
     CLASSIFIER_PARAMS,
@@ -48,6 +51,7 @@ from ml.train_model import (  # noqa: E402
     _timestamp_tag,
     _utc_now_iso,
     query_groups,
+    score_queries,
 )
 
 SUPPORTED_METRICS = ("accuracy", "precision", "recall", "f1", "roc_auc", "pr_auc")
@@ -119,6 +123,16 @@ def build_default_quick_test_config() -> dict[str, Any]:
             "enabled": [DEFAULT_FEATURE_SELECTION_CONFIG["enabled"]],
             "method": [DEFAULT_FEATURE_SELECTION_CONFIG["method"]],
             "threshold": [DEFAULT_FEATURE_SELECTION_CONFIG["threshold"]],
+        },
+        "preprocessing": {
+            "normalize_sql": [DEFAULT_PREPROCESSING_CONFIG["normalize_sql"]],
+        },
+        "inference": {
+            "sliding_window": {
+                "enabled": [DEFAULT_INFERENCE_CONFIG["sliding_window"]["enabled"]],
+                "window_size": [DEFAULT_INFERENCE_CONFIG["sliding_window"]["window_size"]],
+                "stride": [DEFAULT_INFERENCE_CONFIG["sliding_window"]["stride"]],
+            },
         },
         "evaluation": {
             "metrics": list(SUPPORTED_METRICS),
@@ -275,6 +289,31 @@ def load_and_validate_quick_test_config(config_path: Path | None) -> dict[str, A
             for k, v in fs_user.items():
                 cfg["feature_selection"][k] = _as_list(v)
 
+        if "preprocessing" in user_cfg:
+            prep_user = user_cfg["preprocessing"]
+            if not isinstance(prep_user, dict):
+                raise ValueError("config.preprocessing must be an object.")
+            _check_unknown_keys(prep_user, {"normalize_sql"}, "preprocessing")
+            for k, v in prep_user.items():
+                cfg["preprocessing"][k] = _as_list(v)
+
+        if "inference" in user_cfg:
+            inf_user = user_cfg["inference"]
+            if not isinstance(inf_user, dict):
+                raise ValueError("config.inference must be an object.")
+            _check_unknown_keys(inf_user, {"sliding_window"}, "inference")
+            if "sliding_window" in inf_user:
+                sw_user = inf_user["sliding_window"]
+                if not isinstance(sw_user, dict):
+                    raise ValueError("config.inference.sliding_window must be an object.")
+                _check_unknown_keys(
+                    sw_user,
+                    {"enabled", "window_size", "stride"},
+                    "inference.sliding_window",
+                )
+                for k, v in sw_user.items():
+                    cfg["inference"]["sliding_window"][k] = _as_list(v)
+
         if "evaluation" in user_cfg:
             ev_user = user_cfg["evaluation"]
             if not isinstance(ev_user, dict):
@@ -398,6 +437,34 @@ def load_and_validate_quick_test_config(config_path: Path | None) -> dict[str, A
         if not _is_number(v) or float(v) < 0:
             raise ValueError(f"feature_selection.threshold values must be >= 0, got {v!r}.")
 
+    prep_cfg = cfg["preprocessing"]
+    for k, vals in prep_cfg.items():
+        if not vals:
+            raise ValueError(f"preprocessing.{k} must not be an empty list.")
+    for v in prep_cfg["normalize_sql"]:
+        if not _is_bool(v):
+            raise ValueError(f"preprocessing.normalize_sql values must be booleans, got {v!r}.")
+
+    sw_cfg = cfg["inference"]["sliding_window"]
+    for k, vals in sw_cfg.items():
+        if not vals:
+            raise ValueError(f"inference.sliding_window.{k} must not be an empty list.")
+    for v in sw_cfg["enabled"]:
+        if not _is_bool(v):
+            raise ValueError(
+                f"inference.sliding_window.enabled values must be booleans, got {v!r}."
+            )
+    for v in sw_cfg["window_size"]:
+        if not _is_int(v) or v < 20:
+            raise ValueError(
+                f"inference.sliding_window.window_size values must be ints >= 20, got {v!r}."
+            )
+    for v in sw_cfg["stride"]:
+        if not _is_int(v) or v < 1:
+            raise ValueError(
+                f"inference.sliding_window.stride values must be ints >= 1, got {v!r}."
+            )
+
     ev = cfg["evaluation"]
     metrics_list = ev["metrics"]
     if not isinstance(metrics_list, list) or not metrics_list:
@@ -465,6 +532,8 @@ def expand_quick_test_trials(cfg: dict[str, Any]) -> list[dict[str, Any]]:
     char_combos = _expand_section(cfg["features"]["char"])
     combo_combos = _expand_section(cfg["features"]["combination"])
     fs_combos = _expand_section(cfg["feature_selection"])
+    prep_combos = _expand_section(cfg["preprocessing"])
+    sw_combos = _expand_section(cfg["inference"]["sliding_window"])
     thresholds = list(cfg["evaluation"]["threshold"])
 
     val_cfg = cfg["validation"]
@@ -474,9 +543,17 @@ def expand_quick_test_trials(cfg: dict[str, Any]) -> list[dict[str, Any]]:
     )
 
     trials: list[dict[str, Any]] = []
-    for idx, (clf_p, word_p, char_p, comb_p, fs_p, thr, vthr) in enumerate(
+    for idx, (clf_p, word_p, char_p, comb_p, fs_p, prep_p, sw_p, thr, vthr) in enumerate(
         itertools.product(
-            clf_combos, word_combos, char_combos, combo_combos, fs_combos, thresholds, val_thresholds
+            clf_combos,
+            word_combos,
+            char_combos,
+            combo_combos,
+            fs_combos,
+            prep_combos,
+            sw_combos,
+            thresholds,
+            val_thresholds,
         ),
         start=1,
     ):
@@ -487,6 +564,8 @@ def expand_quick_test_trials(cfg: dict[str, Any]) -> list[dict[str, Any]]:
             "char": dict(char_p),
             "combination": dict(comb_p),
             "feature_selection": dict(fs_p),
+            "preprocessing": dict(prep_p),
+            "inference": {"sliding_window": dict(sw_p)},
             "threshold": float(thr),
         }
         if val_cfg["enabled"]:
@@ -532,6 +611,18 @@ def validate_trial(trial: dict[str, Any]) -> str | None:
         cw = params["class_weight"]
         if cw not in (None, "balanced") and not isinstance(cw, dict):
             return f"Invalid class_weight value: {cw!r}."
+
+    sw = (trial.get("inference") or {}).get("sliding_window") or {}
+    if sw.get("enabled"):
+        ws = sw.get("window_size", 200)
+        st = sw.get("stride", 100)
+        if not _is_int(ws) or ws < 20:
+            return f"inference.sliding_window.window_size must be >= 20, got {ws!r}."
+        if not _is_int(st) or not (1 <= st <= ws):
+            return (
+                f"inference.sliding_window.stride ({st}) must satisfy "
+                f"1 <= stride <= window_size ({ws})."
+            )
     return None
 
 
@@ -610,6 +701,12 @@ def _flatten_trial_row(
         row[f"combo_{k}"] = v
     for k, v in trial["feature_selection"].items():
         row[f"fs_{k}"] = v
+    prep = trial.get("preprocessing") or DEFAULT_PREPROCESSING_CONFIG
+    sw = (trial.get("inference") or DEFAULT_INFERENCE_CONFIG).get("sliding_window") or DEFAULT_INFERENCE_CONFIG["sliding_window"]
+    row["prep_normalize_sql"] = prep.get("normalize_sql", False)
+    row["inf_sw_enabled"] = sw.get("enabled", False)
+    row["inf_sw_window"] = sw.get("window_size", 200)
+    row["inf_sw_stride"] = sw.get("stride", 100)
 
     for metric in metrics_list:
         val = scores.get(metric) if scores else None
@@ -827,6 +924,8 @@ def run_quick_test(config_path: Path | None = None) -> None:
                 "char": trial["char"],
                 "combination": trial["combination"],
                 "feature_selection": trial["feature_selection"],
+                "preprocessing": trial["preprocessing"],
+                "inference": trial["inference"],
             },
             sort_keys=True,
         )
@@ -838,6 +937,7 @@ def run_quick_test(config_path: Path | None = None) -> None:
                 "char": trial["char"],
                 "combination": trial["combination"],
                 "feature_selection": trial["feature_selection"],
+                "preprocessing": trial["preprocessing"],
             },
             sort_keys=True,
         )
@@ -936,8 +1036,8 @@ def run_quick_test(config_path: Path | None = None) -> None:
 
         # Single-entry vectorizer cache (O(1) RAM) + model probability cache for thresholds.
         active_feature_key: str | None = None
-        active_fold_matrices: list[tuple[Any, Any, Any, Any, int]] = []
-        active_val_matrices: tuple[Any, Any] | None = None
+        active_fold_matrices: list[tuple[Any, Any, Any, Any, int, Any, Any]] = []
+        active_val_matrices: tuple[Any, Any, Any] | None = None
         fit_cache: dict[str, tuple[list[tuple[Any, Any, Any]], int, tuple[Any, Any] | None]] = {}
         progress.start_trials()
 
@@ -973,13 +1073,15 @@ def run_quick_test(config_path: Path | None = None) -> None:
                 used_cache = cache_key in fit_cache
                 if not used_cache:
                     model_num = progress.models_fitted + 1
+                    norm_sql = bool(trial["preprocessing"]["normalize_sql"])
+                    sw_trial = trial["inference"]["sliding_window"]
                     fkey = _feature_cache_key(trial)
                     if fkey != active_feature_key:
                         # Free previous matrices before building the next feature pipeline
                         active_feature_key = None
                         active_fold_matrices = []
                         active_val_matrices = None
-                        new_fold_matrices: list[tuple[Any, Any, Any, Any, int]] = []
+                        new_fold_matrices: list[tuple[Any, Any, Any, Any, int, Any, Any]] = []
                         for fold_pos, (_, train_idx, test_idx) in enumerate(folds, start=1):
                             progress.set_stage(
                                 f"trial {tid}/{total}: vectorizing fold {fold_pos}/{len(folds)} "
@@ -993,13 +1095,15 @@ def run_quick_test(config_path: Path | None = None) -> None:
                                 combination_config=trial["combination"],
                                 feature_selection_config=trial["feature_selection"],
                             )
-                            X_train = vectorizer.fit_transform(q_train)
-                            X_test = vectorizer.transform(q_test)
+                            q_train_in = normalize_queries(q_train) if norm_sql else q_train
+                            q_test_in = normalize_queries(q_test) if norm_sql else q_test
+                            X_train = vectorizer.fit_transform(q_train_in)
+                            X_test = vectorizer.transform(q_test_in)
                             new_fold_matrices.append(
-                                (X_train, y_train, X_test, y_test, int(X_train.shape[1]))
+                                (X_train, y_train, X_test, y_test, int(X_train.shape[1]), vectorizer, q_test)
                             )
 
-                        new_val_matrices: tuple[Any, Any] | None = None
+                        new_val_matrices: tuple[Any, Any, Any] | None = None
                         if use_val and val_eval_queries is not None:
                             progress.set_stage(
                                 f"trial {tid}/{total}: vectorizing full train + validation "
@@ -1011,9 +1115,11 @@ def run_quick_test(config_path: Path | None = None) -> None:
                                 combination_config=trial["combination"],
                                 feature_selection_config=trial["feature_selection"],
                             )
-                            X_all = full_vec.fit_transform(queries)
-                            X_val = full_vec.transform(val_eval_queries)
-                            new_val_matrices = (X_all, X_val)
+                            queries_in = normalize_queries(queries) if norm_sql else queries
+                            val_in = normalize_queries(val_eval_queries) if norm_sql else val_eval_queries
+                            X_all = full_vec.fit_transform(queries_in)
+                            X_val = full_vec.transform(val_in)
+                            new_val_matrices = (X_all, X_val, full_vec)
 
                         active_fold_matrices = new_fold_matrices
                         active_val_matrices = new_val_matrices
@@ -1021,7 +1127,7 @@ def run_quick_test(config_path: Path | None = None) -> None:
 
                     cv_preds_cache: list[tuple[Any, Any, Any]] = []
                     fold_features: list[int] = []
-                    for fold_pos, (X_train, y_train, X_test, y_test, n_feat) in enumerate(
+                    for fold_pos, (X_train, y_train, X_test, y_test, n_feat, fold_vec, q_test_raw) in enumerate(
                         active_fold_matrices, start=1
                     ):
                         progress.set_stage(
@@ -1031,8 +1137,17 @@ def run_quick_test(config_path: Path | None = None) -> None:
                         fold_features.append(n_feat)
                         classifier = clf_cls(**trial["classifier_params"])
                         classifier.fit(X_train, y_train)
-                        y_score = _positive_scores(classifier, X_test)
-                        fallback = None if y_score is not None else classifier.predict(X_test)
+                        if sw_trial.get("enabled"):
+                            y_score, fallback, _ = score_queries(
+                                classifier,
+                                fold_vec,
+                                q_test_raw,
+                                normalize_sql=norm_sql,
+                                sliding_window=sw_trial,
+                            )
+                        else:
+                            y_score = _positive_scores(classifier, X_test)
+                            fallback = None if y_score is not None else classifier.predict(X_test)
                         cv_preds_cache.append((y_test, y_score, fallback))
 
                     val_pred_cache: tuple[Any, Any] | None = None
@@ -1041,11 +1156,20 @@ def run_quick_test(config_path: Path | None = None) -> None:
                             f"trial {tid}/{total}: fitting full train for validation "
                             f"(model {model_num}/{len(unique_model_keys)})"
                         )
-                        X_all, X_val = active_val_matrices
+                        X_all, X_val, full_vec = active_val_matrices
                         full_clf = clf_cls(**trial["classifier_params"])
                         full_clf.fit(X_all, y_all_np)
-                        vy_score = _positive_scores(full_clf, X_val)
-                        vfallback = None if vy_score is not None else full_clf.predict(X_val)
+                        if sw_trial.get("enabled") and val_eval_queries is not None:
+                            vy_score, vfallback, _ = score_queries(
+                                full_clf,
+                                full_vec,
+                                val_eval_queries,
+                                normalize_sql=norm_sql,
+                                sliding_window=sw_trial,
+                            )
+                        else:
+                            vy_score = _positive_scores(full_clf, X_val)
+                            vfallback = None if vy_score is not None else full_clf.predict(X_val)
                         val_pred_cache = (vy_score, vfallback)
 
                     fit_cache[cache_key] = (
@@ -1138,6 +1262,7 @@ def run_quick_test(config_path: Path | None = None) -> None:
                             word_config=trial["word"],
                             char_config=trial["char"],
                             feature_selection_config=trial["feature_selection"],
+                            preprocessing_config=trial["preprocessing"],
                         ),
                         "params": {
                             "classifier": {
@@ -1150,6 +1275,8 @@ def run_quick_test(config_path: Path | None = None) -> None:
                                 "combination": trial["combination"],
                             },
                             "feature_selection": trial["feature_selection"],
+                            "preprocessing": trial["preprocessing"],
+                            "inference": trial["inference"],
                             "evaluation": {"threshold": trial["threshold"]},
                         },
                         "metrics": scores,

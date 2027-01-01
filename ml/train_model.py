@@ -36,7 +36,15 @@ from config import (  # noqa: E402
     BASE_DIR, DATA_DIR, EVAL_DATASET, METRICS_PATH, MODEL_PATH,
     RESULTS_DIR, TRAIN_DATASET, VECTORIZER_PATH,
 )
-from ml.preprocess import build_vectorizer, describe_vectorizer, load_dataset  # noqa: E402
+from ml.preprocess import (  # noqa: E402
+    DEFAULT_INFERENCE_CONFIG,
+    DEFAULT_PREPROCESSING_CONFIG,
+    build_vectorizer,
+    describe_vectorizer,
+    generate_sliding_windows,
+    load_dataset,
+    normalize_queries,
+)
 
 RANDOM_STATE = 42
 CLASSIFIER_PARAMS: dict[str, Any] = dict(C=4.0, solver="liblinear", max_iter=1000, class_weight="balanced")
@@ -68,6 +76,83 @@ def _positive_scores(classifier, features):
         return None
     classes = list(classifier.classes_)
     return classifier.predict_proba(features)[:, classes.index(1)] if 1 in classes else None
+
+
+def _normalize_preprocessing_config(cfg: dict[str, Any] | None) -> dict[str, Any]:
+    raw = cfg if isinstance(cfg, dict) else {}
+    norm = raw.get("normalize_sql", DEFAULT_PREPROCESSING_CONFIG["normalize_sql"])
+    return {"normalize_sql": norm if isinstance(norm, bool) else DEFAULT_PREPROCESSING_CONFIG["normalize_sql"]}
+
+
+def _normalize_inference_config(cfg: dict[str, Any] | None) -> dict[str, Any]:
+    default_sw = DEFAULT_INFERENCE_CONFIG["sliding_window"]
+    raw_sw = cfg.get("sliding_window") if isinstance(cfg, dict) else None
+    if not isinstance(raw_sw, dict):
+        return {"sliding_window": dict(default_sw)}
+    enabled = raw_sw.get("enabled", default_sw["enabled"])
+    ws = raw_sw.get("window_size", default_sw["window_size"])
+    st = raw_sw.get("stride", default_sw["stride"])
+    if (
+        not isinstance(enabled, bool)
+        or not isinstance(ws, int) or isinstance(ws, bool) or ws < 20
+        or not isinstance(st, int) or isinstance(st, bool) or st < 1 or st > ws
+    ):
+        return {"sliding_window": dict(default_sw)}
+    return {"sliding_window": {"enabled": enabled, "window_size": ws, "stride": st}}
+
+
+def _read_preprocessing_config(metrics: dict[str, Any] | None) -> dict[str, Any]:
+    if isinstance(metrics, dict):
+        return _normalize_preprocessing_config(metrics.get("preprocessing"))
+    return _normalize_preprocessing_config(None)
+
+
+def _read_inference_config(metrics: dict[str, Any] | None) -> dict[str, Any]:
+    if isinstance(metrics, dict):
+        return _normalize_inference_config(metrics.get("inference"))
+    return _normalize_inference_config(None)
+
+
+def score_queries(
+    classifier,
+    vectorizer,
+    queries,
+    *,
+    normalize_sql: bool = False,
+    sliding_window: dict[str, Any] | None = None,
+    window_batch_size: int = 10_000,
+):
+    """Score queries with optional SQL normalization and sliding-window max-pooling.
+
+    Returns (y_score_list_or_None, fallback_pred_or_None, X_full).
+    """
+    raw_list = list(queries)
+    proc_list = normalize_queries(raw_list) if normalize_sql else raw_list
+    X_full = vectorizer.transform(proc_list)
+    full_scores = _positive_scores(classifier, X_full)
+    if full_scores is None:
+        return None, classifier.predict(X_full), X_full
+
+    scores = [float(s) for s in full_scores]
+    sw = sliding_window if isinstance(sliding_window, dict) else {}
+    if sw.get("enabled"):
+        ws = int(sw.get("window_size", 200))
+        st = int(sw.get("stride", 100))
+        win_pairs: list[tuple[int, str]] = []
+        for idx, text in enumerate(proc_list):
+            if len(text) > ws:
+                for win in generate_sliding_windows(text, window_size=ws, stride=st):
+                    win_pairs.append((idx, win))
+        for start in range(0, len(win_pairs), window_batch_size):
+            chunk = win_pairs[start : start + window_batch_size]
+            X_chunk = vectorizer.transform([w for _, w in chunk])
+            chunk_scores = _positive_scores(classifier, X_chunk)
+            if chunk_scores is not None:
+                for (parent_idx, _), ws_score in zip(chunk, chunk_scores):
+                    val = float(ws_score)
+                    if val > scores[parent_idx]:
+                        scores[parent_idx] = val
+    return scores, None, X_full
 
 
 def _predict_with_threshold(classifier, features, threshold: float = 0.5):
@@ -127,18 +212,27 @@ def _split_grouped_fold(queries, labels, n_splits=5, fold=0, shuffle=True, rando
 
 
 def evaluate_holdout(train_df, *, word_config=None, char_config=None, combination_config=None,
-                     feature_selection_config=None, classifier_params=None, split_config=None, threshold=0.5):
+                     feature_selection_config=None, classifier_params=None, split_config=None,
+                     threshold=0.5, preprocessing_config=None, inference_config=None):
     queries, labels = train_df["Query"], train_df["Label"]
     sp = split_config or {}
     fold = 0 if sp.get("fold", 0) == "all" else sp.get("fold", 0)
     tr, te = _split_grouped_fold(
         queries, labels, sp.get("n_splits", 5), fold, sp.get("shuffle", True), sp.get("random_state", RANDOM_STATE)
     )
+    prep_cfg = _normalize_preprocessing_config(preprocessing_config)
+    inf_cfg = _normalize_inference_config(inference_config)
     vec = build_vectorizer(word_config=word_config, char_config=char_config,
                            combination_config=combination_config, feature_selection_config=feature_selection_config)
-    X_tr, X_te = vec.fit_transform(queries.iloc[tr]), vec.transform(queries.iloc[te])
+    tr_queries = normalize_queries(queries.iloc[tr]) if prep_cfg["normalize_sql"] else queries.iloc[tr]
+    X_tr = vec.fit_transform(tr_queries)
     clf = LogisticRegression(**(classifier_params or CLASSIFIER_PARAMS)).fit(X_tr, labels.iloc[tr])
-    preds, _ = _predict_with_threshold(clf, X_te, threshold)
+    y_score, fallback, _ = score_queries(
+        clf, vec, queries.iloc[te],
+        normalize_sql=prep_cfg["normalize_sql"],
+        sliding_window=inf_cfg["sliding_window"],
+    )
+    preds = fallback if y_score is None else [1 if float(s) >= threshold else 0 for s in y_score]
     res = _scores(labels.iloc[te], preds)
     res.update(train_size=int(len(tr)), test_size=int(len(te)))
     return res
@@ -170,11 +264,15 @@ def _load_optional_config(config_path: Path) -> dict[str, Any]:
 
 def run_training(train_path: Path, eval_path: Path, *, custom_train: bool = False, config_path: Path | None = None) -> None:
     word_cfg = char_cfg = combo_cfg = fs_cfg = split_cfg = None
+    prep_cfg = _normalize_preprocessing_config(None)
+    inf_cfg = _normalize_inference_config(None)
     clf_params, threshold = dict(CLASSIFIER_PARAMS), 0.5
     if config_path is not None:
         cfg = _load_optional_config(config_path)
         word_cfg, char_cfg, combo_cfg = cfg["word"], cfg["char"], cfg["combination"]
         fs_cfg, clf_params, split_cfg, threshold = cfg["feature_selection"], cfg["classifier_params"], cfg["split"], float(cfg["threshold"])
+        prep_cfg = _normalize_preprocessing_config(cfg.get("preprocessing"))
+        inf_cfg = _normalize_inference_config(cfg.get("inference"))
         if not custom_train:
             train_path = cfg["train_path"]
 
@@ -186,8 +284,11 @@ def run_training(train_path: Path, eval_path: Path, *, custom_train: bool = Fals
     t0 = time.time()
     train_df = load_dataset(train_path)
     print(f"train (exp1): {len(train_df):,} rows  {train_df['Label'].value_counts().to_dict()}")
-    exp1 = evaluate_holdout(train_df, word_config=word_cfg, char_config=char_cfg, combination_config=combo_cfg,
-                            feature_selection_config=fs_cfg, classifier_params=clf_params, split_config=split_cfg, threshold=threshold)
+    exp1 = evaluate_holdout(
+        train_df, word_config=word_cfg, char_config=char_cfg, combination_config=combo_cfg,
+        feature_selection_config=fs_cfg, classifier_params=clf_params, split_config=split_cfg,
+        threshold=threshold, preprocessing_config=prep_cfg, inference_config=inf_cfg,
+    )
     _print_block("Experiment 1: within-distribution (grouped holdout)", exp1)
 
     eval_df = load_dataset(eval_path)
@@ -195,11 +296,17 @@ def run_training(train_path: Path, eval_path: Path, *, custom_train: bool = Fals
 
     vectorizer = build_vectorizer(word_config=word_cfg, char_config=char_cfg,
                                   combination_config=combo_cfg, feature_selection_config=fs_cfg)
-    X_all, y_all = vectorizer.fit_transform(train_df["Query"]), train_df["Label"].to_numpy()
+    fit_queries = normalize_queries(train_df["Query"]) if prep_cfg["normalize_sql"] else train_df["Query"]
+    X_all, y_all = vectorizer.fit_transform(fit_queries), train_df["Label"].to_numpy()
     model = LogisticRegression(**clf_params).fit(X_all, y_all)
 
-    Xe, ye = vectorizer.transform(eval_df["Query"]), eval_df["Label"].to_numpy()
-    pred_full, _ = _predict_with_threshold(model, Xe, threshold)
+    ye = eval_df["Label"].to_numpy()
+    y_score, fallback, _ = score_queries(
+        model, vectorizer, eval_df["Query"],
+        normalize_sql=prep_cfg["normalize_sql"],
+        sliding_window=inf_cfg["sliding_window"],
+    )
+    pred_full = fallback if y_score is None else [1 if float(s) >= threshold else 0 for s in y_score]
     exp2_full = _scores(ye, pred_full)
     _print_block(f"Experiment 2: full {eval_path.name}", exp2_full)
 
@@ -220,8 +327,15 @@ def run_training(train_path: Path, eval_path: Path, *, custom_train: bool = Fals
     metrics = {
         "generated_at": _utc_now_iso(), "sklearn_version": sklearn.__version__,
         "model": "LogisticRegression", "model_params": clf_params, "threshold": threshold,
-        "features": {"n_features": int(X_all.shape[1]),
-                     "vectorizer": describe_vectorizer(word_config=word_cfg, char_config=char_cfg, feature_selection_config=fs_cfg)},
+        "preprocessing": prep_cfg,
+        "inference": inf_cfg,
+        "features": {
+            "n_features": int(X_all.shape[1]),
+            "vectorizer": describe_vectorizer(
+                word_config=word_cfg, char_config=char_cfg,
+                feature_selection_config=fs_cfg, preprocessing_config=prep_cfg,
+            ),
+        },
         "datasets": {"train": train_meta, "eval": eval_meta, "overlap_note": overlap_note},
         "experiment_1": exp1, "experiment_2_full": exp2_full, "experiment_2_unseen": exp2_unseen,
         "headline": _headline_from_scores(exp2_unseen, exp2_full),
@@ -261,10 +375,17 @@ def run_evaluate_only(eval_path: Path) -> None:
     model, vectorizer = joblib.load(MODEL_PATH), joblib.load(VECTORIZER_PATH)
     base_metrics = json.loads(METRICS_PATH.read_text(encoding="utf-8")) if METRICS_PATH.is_file() else None
     threshold = _read_threshold(base_metrics)
+    prep_cfg = _read_preprocessing_config(base_metrics)
+    inf_cfg = _read_inference_config(base_metrics)
 
     eval_df = load_dataset(eval_path)
-    Xe, ye = vectorizer.transform(eval_df["Query"]), eval_df["Label"].to_numpy()
-    pred_full, _ = _predict_with_threshold(model, Xe, threshold)
+    ye = eval_df["Label"].to_numpy()
+    y_score, fallback, Xe = score_queries(
+        model, vectorizer, eval_df["Query"],
+        normalize_sql=prep_cfg["normalize_sql"],
+        sliding_window=inf_cfg["sliding_window"],
+    )
+    pred_full = fallback if y_score is None else [1 if float(s) >= threshold else 0 for s in y_score]
     exp2_full = _scores(ye, pred_full)
     _print_block(f"Evaluate-only: full {eval_path.name} (threshold={threshold})", exp2_full)
 
@@ -280,6 +401,8 @@ def run_evaluate_only(eval_path: Path) -> None:
     }
     metrics["generated_at"] = _utc_now_iso()
     metrics["threshold"] = threshold
+    metrics["preprocessing"] = prep_cfg
+    metrics["inference"] = inf_cfg
     metrics.setdefault("datasets", {})["eval"] = {"file": eval_path.name, "path": str(eval_path), "rows": int(len(eval_df))}
     metrics["datasets"]["overlap_note"] = overlap_note
     metrics.update(experiment_2_full=exp2_full, experiment_2_unseen=exp2_unseen,

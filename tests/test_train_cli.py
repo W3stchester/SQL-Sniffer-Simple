@@ -1084,6 +1084,186 @@ class TrainCliTest(unittest.TestCase):
         self.assertIn("models=1/1", out)
         self.assertIn("█", out)
 
+    def test_normalize_sql_query_rules(self):
+        # Single-pass URL percent-decoding without turning '+' into space
+        self.assertEqual(prep.normalize_sql_query("%27%20OR%201%3D1"), "' OR 1=1")
+        self.assertEqual(prep.normalize_sql_query("a+b"), "a+b")
+        # Split SQL keywords rejoined across closed block comments
+        self.assertEqual(prep.normalize_sql_query("UnI/*Fk**/ON"), "UnION")
+        self.assertEqual(prep.normalize_sql_query("wher/*" + ("x" * 600) + "*/e"), "where")
+        # Non-keyword closed comments become a single space
+        self.assertEqual(prep.normalize_sql_query("AND/**/1=1"), "AND 1=1")
+        self.assertEqual(prep.normalize_sql_query("UNION/*x*/SELECT"), "UNION SELECT")
+        # Line, hash, and unclosed block comments keep marker and strip trailing padding
+        self.assertEqual(prep.normalize_sql_query("1-- trailing padding"), "1--")
+        self.assertEqual(prep.normalize_sql_query("1# trailing padding"), "1#")
+        self.assertEqual(prep.normalize_sql_query("1/* unclosed padding"), "1/*")
+        # Comment-only non-empty input preserves placeholder
+        self.assertEqual(prep.normalize_sql_query("/*only*/"), "/* */")
+        # Control and non-breaking whitespace normalized and collapsed
+        self.assertEqual(prep.normalize_sql_query("a\x0b\x0c\xa0\t\n  b"), "a b")
+
+    def test_generate_sliding_windows_coverage(self):
+        self.assertEqual(prep.generate_sliding_windows("short", 200, 100), ["short"])
+        exact = "a" * 200
+        self.assertEqual(prep.generate_sliding_windows(exact, 200, 100), [exact])
+        w400 = prep.generate_sliding_windows("x" * 400, 200, 100)
+        self.assertEqual(len(w400), 3)
+        self.assertTrue(all(len(w) == 200 for w in w400))
+
+        tail_attack = " ' OR 1=1 --"
+        padded = ("benign " * 80) + tail_attack
+        wins = prep.generate_sliding_windows(padded, 200, 100)
+        self.assertTrue(wins[-1].endswith(tail_attack))
+        self.assertEqual(len(wins[-1]), 200)
+
+        w250 = prep.generate_sliding_windows("".join(str(i % 10) for i in range(250)), 200, 100)
+        self.assertEqual(len(w250), 2)
+        self.assertEqual(w250[0], "".join(str(i % 10) for i in range(200)))
+        self.assertEqual(w250[1], "".join(str(i % 10) for i in range(50, 250)))
+
+        with self.assertRaises(ValueError):
+            prep.generate_sliding_windows("abc", 0, 10)
+        with self.assertRaises(ValueError):
+            prep.generate_sliding_windows("abc", 20, 0)
+
+    def test_sliding_window_max_pooling_and_config_persistence(self):
+        class _TailVec(_StrictNoFitVectorizer):
+            def transform(self, queries):
+                qs = list(queries)
+                self.transform_calls.append(qs)
+                return _FakeMatrix(
+                    [[1.0 if "UNION SELECT" in q.upper() else 0.0, float(len(q))] for q in qs]
+                )
+
+        class _TailClf(_StrictNoFitClassifier):
+            def predict(self, X):
+                raise AssertionError("Should use predict_proba + threshold")
+
+            def predict_proba(self, X):
+                # Simulates good-word dilution: long queries (>200 chars) score low (0.05),
+                # while a <=200-char window containing the attack scores high (0.90).
+                return _FakeArray(
+                    [[0.10, 0.90] if (row[0] > 0 and row[1] <= 200) else [0.95, 0.05] for row in X]
+                )
+
+        v2_cfg_path = ROOT / "ml" / "config_final_v2_robust.json"
+        single = qt.load_single_training_config(v2_cfg_path)
+        self.assertTrue(single["preprocessing"]["normalize_sql"])
+        self.assertEqual(
+            single["inference"]["sliding_window"],
+            {"enabled": True, "window_size": 200, "stride": 100},
+        )
+        self.assertEqual(single["threshold"], 0.35)
+
+        det = importlib.import_module("backend.detection")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            artifacts = root / "artifacts"
+            results = root / "results"
+            artifacts.mkdir()
+            results.mkdir()
+            train_csv = _write_csv(
+                root / "train.csv",
+                [(f"normal {i}", 0) for i in range(6)] + [(f"' OR {i}={i}", 1) for i in range(6)],
+            )
+            padded_attack = ("safe benign text " * 20) + "UnI/*Fk**/ON SELECT 1,2"
+            eval_csv = _write_csv(
+                root / "eval.csv",
+                [("normal 0", 0), ("new benign text", 0), (padded_attack, 1)],
+            )
+            model_path = artifacts / "ML_model.pkl"
+            vec_path = artifacts / "vectorizer.joblib"
+            metrics_path = artifacts / "metrics.json"
+
+            with mock.patch.object(tm, "MODEL_PATH", model_path), \
+                 mock.patch.object(tm, "VECTORIZER_PATH", vec_path), \
+                 mock.patch.object(tm, "METRICS_PATH", metrics_path), \
+                 mock.patch.object(tm, "RESULTS_DIR", results), \
+                 mock.patch.object(qt, "_resolve_path", return_value=train_csv), \
+                 mock.patch.object(tm, "load_dataset", side_effect=_fake_load_csv), \
+                 mock.patch.object(tm, "build_vectorizer", side_effect=lambda **kw: _FakeVectorizer(**kw)):
+                tm.run_training(train_csv, eval_csv, custom_train=False, config_path=v2_cfg_path)
+
+            saved_metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
+            self.assertEqual(saved_metrics["threshold"], 0.35)
+            self.assertEqual(saved_metrics["preprocessing"], {"normalize_sql": True})
+            self.assertEqual(
+                saved_metrics["inference"],
+                {"sliding_window": {"enabled": True, "window_size": 200, "stride": 100}},
+            )
+            self.assertTrue(saved_metrics["features"]["vectorizer"].startswith("sql_norm -> "))
+
+            # run_evaluate_only loads preprocessing & inference and catches the tail-padded attack
+            with mock.patch.object(tm, "MODEL_PATH", model_path), \
+                 mock.patch.object(tm, "VECTORIZER_PATH", vec_path), \
+                 mock.patch.object(tm, "METRICS_PATH", metrics_path), \
+                 mock.patch.object(tm, "RESULTS_DIR", results), \
+                 mock.patch.object(tm, "load_dataset", side_effect=_fake_load_csv), \
+                 mock.patch.object(tm.joblib, "load", side_effect=[_TailClf(), _TailVec()]):
+                tm.run_evaluate_only(eval_csv)
+
+            eval_out = json.loads((next(results.glob("test*")) / "metrics.json").read_text(encoding="utf-8"))
+            self.assertEqual(eval_out["preprocessing"], {"normalize_sql": True})
+            self.assertEqual(eval_out["inference"]["sliding_window"]["enabled"], True)
+            self.assertEqual(eval_out["experiment_2_unseen"]["confusion_matrix"]["tp"], 1)
+            self.assertEqual(eval_out["experiment_2_unseen"]["confusion_matrix"]["fn"], 0)
+
+            # backend.detection reads metrics.json and catches the obfuscated tail-padded attack
+            with mock.patch.object(det, "METRICS_PATH", metrics_path), \
+                 mock.patch.object(det, "_load", return_value=(_TailClf(), _TailVec())):
+                det.reload_threshold()
+                self.assertEqual(det.get_threshold(), 0.35)
+                res = det.detect(padded_attack)
+                self.assertEqual(res["prediction"], 1)
+                self.assertEqual(res["verdict"], "Suspicious")
+                self.assertEqual(res["confidence"], 0.9)
+                self.assertEqual(res["attack_type"], "Union-based")
+            det.reload_threshold()
+
+            self.assertEqual(det.classify_attack_type("UnI/*Fk**/ON sElECT"), "Union-based")
+
+    def test_preprocessing_and_inference_config_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_cases = {
+                "prep_not_bool": json.dumps({"preprocessing": {"normalize_sql": "yes"}}),
+                "prep_unknown_key": json.dumps({"preprocessing": {"unknown": True}}),
+                "inf_not_object": json.dumps({"inference": True}),
+                "inf_unknown_key": json.dumps({"inference": {"extra": 1}}),
+                "sw_unknown_key": json.dumps({"inference": {"sliding_window": {"step": 50}}}),
+                "sw_enabled_not_bool": json.dumps({"inference": {"sliding_window": {"enabled": "true"}}}),
+                "sw_window_too_small": json.dumps({"inference": {"sliding_window": {"window_size": 10}}}),
+                "sw_stride_zero": json.dumps({"inference": {"sliding_window": {"stride": 0}}}),
+            }
+            for name, content in bad_cases.items():
+                p = Path(tmp) / f"{name}.json"
+                p.write_text(content, encoding="utf-8")
+                with self.subTest(case=name):
+                    with self.assertRaises(ValueError):
+                        qt.load_and_validate_quick_test_config(p)
+
+            bad_stride_cfg = Path(tmp) / "bad_stride.json"
+            bad_stride_cfg.write_text(
+                json.dumps(
+                    {
+                        "inference": {
+                            "sliding_window": {
+                                "enabled": True,
+                                "window_size": 100,
+                                "stride": 150,
+                            }
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError):
+                qt.load_single_training_config(bad_stride_cfg)
+
+            base = qt.expand_quick_test_trials(qt.build_default_quick_test_config())[0]
+            base["inference"] = {"sliding_window": {"enabled": True, "window_size": 100, "stride": 150}}
+            self.assertIsNotNone(qt.validate_trial(base))
+
 
 if __name__ == "__main__":
     unittest.main()
