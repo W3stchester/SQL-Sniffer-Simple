@@ -1,5 +1,7 @@
 # SQL-Sniffer
 
+[🇮🇷 مستندات فارسی](README.fa.md)
+
 A local dashboard that scores SQL injection strings with a logistic regression model. It records detections in SQLite and shows recent events, hourly counts and model evaluation results. It does not execute SQL.
 
 ## Run locally
