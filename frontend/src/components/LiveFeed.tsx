@@ -1,54 +1,47 @@
-import { useMemo, useState } from 'react'
 import { Inbox, Radio } from 'lucide-react'
-import type { ScanEvent } from '../types'
+import type { ScanEvent, Verdict } from '../types'
 import { absoluteTime, relativeTime, truncate } from '../lib/format'
 import { Card, EmptyState, SectionHeader, Skeleton, VerdictBadge } from './ui'
 
-type Filter = 'all' | 'Suspicious' | 'Normal'
+const filters = [null, 'Suspicious', 'Normal'] as const
 
 export default function LiveFeed({
   events,
-  ready,
   error,
+  filter,
+  onFilter,
 }: {
   events: ScanEvent[] | null
-  ready: boolean
   error: string | null
+  filter: Verdict | null
+  onFilter: (filter: Verdict | null) => void
 }) {
-  const [filter, setFilter] = useState<Filter>('all')
-
-  const filtered = useMemo(() => {
-    if (!events) return []
-    if (filter === 'all') return events
-    return events.filter((e) => e.verdict === filter)
-  }, [events, filter])
-
   return (
     <section id="feed">
       <Card className="p-5">
         <SectionHeader
           eyebrow="Real time"
           title="Live Detection Feed"
-          subtitle="Auto-refreshing every 4 seconds - newest first."
+          subtitle="Up to 50 matching events, newest first."
           right={
             <div className="flex items-center gap-3">
-              <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-emerald-400">
-                <Radio className="h-3.5 w-3.5" />
-                Streaming
-              </span>
+              {events && !error && <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-emerald-400">
+                <Radio className="h-3.5 w-3.5" aria-hidden="true" /> Live
+              </span>}
               <div className="flex rounded-md border border-[rgba(148,163,184,0.18)] bg-[#0c1017] p-0.5 text-[12px]">
-                {(['all', 'Suspicious', 'Normal'] as Filter[]).map((f) => (
+                {filters.map((option) => (
                   <button
-                    key={f}
+                    key={option ?? 'all'}
                     type="button"
-                    onClick={() => setFilter(f)}
+                    aria-pressed={filter === option}
+                    onClick={() => onFilter(option)}
                     className={`rounded px-2.5 py-1 font-medium whitespace-nowrap transition ${
-                      filter === f
+                      filter === option
                         ? 'bg-[#3b82f6] text-white'
                         : 'text-[#8b95a7] hover:text-[#f1f5f9]'
                     }`}
                   >
-                    {f === 'all' ? 'All' : f}
+                    {option ?? 'All'}
                   </button>
                 ))}
               </div>
@@ -56,19 +49,19 @@ export default function LiveFeed({
           }
         />
 
-        {error && !ready && (
-          <div className="mb-3 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[12px] text-amber-300">
-            Connecting to backend…
-          </div>
+        {error && (
+          <p role="status" className="mb-3 text-sm text-amber-300">
+            {events ? 'Showing last available events. ' : 'Events unavailable. '}{error}
+          </p>
         )}
 
-        {!ready && !events ? (
+        {!events ? !error && (
           <div className="space-y-2">
             {Array.from({ length: 6 }).map((_, i) => (
               <Skeleton key={i} className="h-16 w-full" />
             ))}
           </div>
-        ) : filtered.length === 0 ? (
+        ) : events.length === 0 ? (
           <EmptyState
             icon={<Inbox className="h-7 w-7" />}
             title="No events to show"
@@ -76,7 +69,7 @@ export default function LiveFeed({
           />
         ) : (
           <div className="scroll-thin max-h-[30rem] space-y-2 overflow-y-auto pr-1">
-            {filtered.map((e) => (
+            {events.map((e) => (
               <FeedRow key={e.id} event={e} />
             ))}
           </div>
@@ -123,7 +116,7 @@ function FeedRow({ event }: { event: ScanEvent }) {
         {event.method && event.path && <span aria-hidden="true">-</span>}
         <span className="tabular-nums">
           {(event.confidence * 100).toFixed(event.confidence < 0.01 ? 2 : 0)}%
-          confidence
+          {' '}attack score
         </span>
       </div>
     </div>

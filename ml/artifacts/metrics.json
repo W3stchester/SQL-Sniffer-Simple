@@ -15,6 +15,9 @@
     "random_state": 42
   },
   "threshold": 0.35,
+  "normalization_version": 1,
+  "reevaluated_at": "2027-01-01T02:58:00Z",
+  "evaluation_scope": "Bundled baseline: grouped test excludes normalized queries seen in training or selection; training holdout is historical.",
   "preprocessing": {
     "normalize_sql": true
   },
@@ -32,13 +35,19 @@
   "datasets": {
     "train": {
       "file": "train.csv",
-      "rows": 30918
+      "rows": 30918,
+      "sha256": "bdaa77ccc61f1b172368e64ee290e09954a1cf6dbe940cc5c01d343f2c57b845"
+    },
+    "selection": {
+      "file": "validation.csv",
+      "rows": 48100,
+      "sha256": "80e26fce7699e6fa85064c3652ba9b2578fbaa6f214e6ee82f696abc114c8cd5"
     },
     "eval": {
       "file": "eval-test.csv",
-      "rows": 148324
-    },
-    "overlap_note": "unseen-only excludes queries matching training after lowercasing, whitespace, and operator-spacing normalization"
+      "rows": 148324,
+      "sha256": "f74a0622c241d6e54d6f42657680aa5a258f047443a84deb8323fcc1b69d006f"
+    }
   },
   "experiment_1": {
     "accuracy": 99.6,
@@ -69,6 +78,38 @@
     "samples": 148324
   },
   "experiment_2_unseen": {
+    "accuracy": 93.53568372786907,
+    "precision": 99.82692089433662,
+    "recall": 85.78081189808606,
+    "f1": 92.27238752147288,
+    "confusion_matrix": {
+      "tn": 50086,
+      "fp": 61,
+      "fn": 5832,
+      "tp": 35183
+    },
+    "samples": 91162
+  },
+  "experiment_2_grouped": {
+    "accuracy": 93.64635408637434,
+    "precision": 99.84064651983383,
+    "recall": 85.99509803921569,
+    "f1": 92.40209633667799,
+    "confusion_matrix": {
+      "tn": 49958,
+      "fp": 56,
+      "fn": 5714,
+      "tp": 35086
+    },
+    "samples": 90814,
+    "quality": {
+      "input_rows": 91162,
+      "rows": 90814,
+      "conflicting_groups": 96,
+      "conflicting_rows": 195
+    }
+  },
+  "historical_train_only_test": {
     "accuracy": 94.39,
     "precision": 99.85,
     "recall": 89.39,
@@ -82,9 +123,9 @@
     "samples": 106601
   },
   "headline": {
-    "accuracy": 94.39,
-    "precision": 99.85,
-    "recall": 89.39,
-    "f1": 94.33
+    "accuracy": 93.64635408637434,
+    "precision": 99.84064651983383,
+    "recall": 85.99509803921569,
+    "f1": 92.40209633667799
   }
 }

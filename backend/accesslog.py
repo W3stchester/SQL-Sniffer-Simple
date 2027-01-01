@@ -1,44 +1,98 @@
 from __future__ import annotations
 
 import re
-import sys
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import unquote_plus
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from config import ACCESS_LOG_PATH  # noqa: E402
+from config import MAX_LOG_LINE_BYTES, MAX_PARAMETER_VALUES, MAX_QUERY_LENGTH
 
-_REQ_RE = re.compile(r'"([A-Z][A-Z0-9_-]*) (\S+) HTTP/\d+(?:\.\d+)?"')
+METHOD = re.compile(r"[A-Z][A-Z0-9_-]{0,19}")
+_REQUEST = re.compile(
+    r'"(?P<method>[A-Z][A-Z0-9_-]{0,19}) (?P<target>\S+) HTTP/\d+(?:\.\d+)?"'
+    r'(?: \d{3} (?:\d+|-) "(?:\\.|[^"\\])*" "(?P<agent>(?:\\.|[^"\\])*)")?'
+)
+_STAMP = re.compile(r"\[([^\]]+)\]")
+_ESCAPE = re.compile(r'\\(?:x([0-9A-Fa-f]{2})|(["\\]))')
+_MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 
 
-def write_access_log(method: str, path: str, status: int = 200,
-                     size: int = 512, user_agent: str = "-", referer: str = "-") -> str:
-    ts = datetime.now(timezone.utc).strftime("%d/%b/%Y:%H:%M:%S +0000")
-    line = f'- - - [{ts}] "{method} {path} HTTP/1.1" {status} {size} "{referer}" "{user_agent}"\n'
+@dataclass(frozen=True)
+class LogRequest:
+    method: str
+    path: str
+    values: tuple[str, ...]
+    user_agent: str | None
+    timestamp: str | None
+
+
+def _quoted(value: str) -> str:
+    return "".join(
+        "\\" + char if char in {'\\', '"'} else
+        f"\\x{ord(char):02x}" if ord(char) < 32 or ord(char) == 127 else char
+        for char in value
+    )
+
+
+def format_line(method: str, path: str, query: str, user_agent: str = "-") -> str:
+    if not METHOD.fullmatch(method):
+        raise ValueError("invalid HTTP method")
+    if any(ord(char) <= 32 or ord(char) == 127 for char in path) or "#" in path:
+        raise ValueError("path must use URL encoding and omit fragments")
+    target = urlsplit(path)
+    if not target.path.startswith("/") or target.netloc or target.scheme:
+        raise ValueError("path must be an origin-relative request target")
+    encoded_query = "&".join(filter(None, (target.query, urlencode({"q": query}))))
+    safe_target = quote(
+        urlunsplit(("", "", target.path, encoded_query, "")), safe="/?&=%+;:@,$~"
+    )
+    now = datetime.now(timezone.utc)
+    stamp = f"{now.day:02d}/{_MONTHS[now.month - 1]}/{now:%Y:%H:%M:%S} +0000"
+    return f'- - - [{stamp}] "{method} {safe_target} HTTP/1.1" 200 - "-" "{_quoted(user_agent)}"'
+
+
+def append_line(file: Path, line: str) -> None:
+    file.parent.mkdir(parents=True, exist_ok=True)
+    with file.open("a", encoding="utf-8", newline="\n") as stream:
+        stream.write(line + "\n")
+
+
+def _timestamp(prefix: str) -> str | None:
+    stamp = _STAMP.search(prefix)
+    if stamp is None:
+        return None
+    date = stamp.group(1)
     try:
-        ACCESS_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
-        with open(ACCESS_LOG_PATH, "a", encoding="utf-8") as f:
-            f.write(line)
-    except OSError as e:
-        print(f"[accesslog] could not write log: {e}")
-    return line
+        month = _MONTHS.index(date[3:6]) + 1
+        parsed = datetime.strptime(f"{date[:3]}{month:02d}{date[6:]}", "%d/%m/%Y:%H:%M:%S %z")
+        return parsed.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (OverflowError, ValueError):
+        return None
 
 
-def extract_request(log_line: str) -> tuple[str, str, list[str]] | None:
-    """Extract the method, path and non-empty URL parameter values."""
-    match = _REQ_RE.search(log_line)
+def _unquoted(value: str) -> str:
+    return _ESCAPE.sub(lambda match: chr(int(match[1], 16)) if match[1] else match[2], value)
+
+
+def parse_line(line: str) -> LogRequest | None:
+    if len(line.encode("utf-8")) > MAX_LOG_LINE_BYTES:
+        return None
+    match = _REQUEST.search(line)
     if not match:
         return None
-    method, target = match.groups()
-    path, _, query = target.partition("?")
-    values = [
-        unquote_plus(field.split("=", 1)[-1])
-        for field in query.split("&")
-    ]
-    return method, path, [value for value in values if value.strip()]
-
-
-def extract_user_agent(log_line: str) -> str | None:
-    parts = log_line.split('"')
-    return parts[-2] if len(parts) >= 6 else None
+    try:
+        target = urlsplit(match["target"])
+        values = tuple(
+            value for _, value in parse_qsl(target.query, max_num_fields=MAX_PARAMETER_VALUES)
+            if value.strip()
+        )
+    except ValueError:
+        return None
+    if not values or any(len(value) > MAX_QUERY_LENGTH for value in values):
+        return None
+    agent = match["agent"]
+    return LogRequest(
+        match["method"], target.path, values,
+        None if agent in (None, "-") else _unquoted(agent), _timestamp(line[:match.start()]),
+    )

@@ -1,6 +1,5 @@
 import { Activity, Crosshair, ScanLine, ShieldCheck } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { Area, AreaChart, ResponsiveContainer } from 'recharts'
 import type { StatsResponse } from '../types'
 import { thousands } from '../lib/format'
 import { Card, Skeleton } from './ui'
@@ -28,8 +27,8 @@ export default function KpiCards({ stats }: KpiProps) {
     a: t.attacks,
     n: t.normal,
     total: t.attacks + t.normal,
+    rate: t.attacks + t.normal ? (100 * t.attacks) / (t.attacks + t.normal) : 0,
   }))
-  const normal24h = stats.timeseries.reduce((sum, t) => sum + t.normal, 0)
 
   return (
     <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
@@ -42,7 +41,6 @@ export default function KpiCards({ stats }: KpiProps) {
         spark={spark}
         sparkKey="total"
         sparkColor="#38bdf8"
-        gradId="spark-analyzed"
       />
       <Kpi
         icon={<Crosshair className="h-4 w-4 text-[#f43f5e]" />}
@@ -53,18 +51,16 @@ export default function KpiCards({ stats }: KpiProps) {
         spark={spark}
         sparkKey="a"
         sparkColor="#f43f5e"
-        gradId="spark-attacks"
       />
       <Kpi
         icon={<ShieldCheck className="h-4 w-4 text-[#10b981]" />}
         valueColor="text-[#6ee7b7]"
         label="Normal Requests"
         value={thousands(stats.totals.normal)}
-        sub={`${thousands(normal24h)} in last 24h`}
+        sub={`${thousands(stats.last_24h.normal)} in last 24h`}
         spark={spark}
         sparkKey="n"
         sparkColor="#10b981"
-        gradId="spark-normal"
       />
       <Kpi
         icon={<Activity className="h-4 w-4 text-[#f59e0b]" />}
@@ -73,9 +69,8 @@ export default function KpiCards({ stats }: KpiProps) {
         value={`${stats.totals.attack_rate.toFixed(1)}%`}
         sub="of all inspected traffic"
         spark={spark}
-        sparkKey="a"
+        sparkKey="rate"
         sparkColor="#f59e0b"
-        gradId="spark-rate"
       />
     </div>
   )
@@ -90,7 +85,6 @@ function Kpi({
   spark,
   sparkKey,
   sparkColor,
-  gradId,
 }: {
   icon: ReactNode
   valueColor: string
@@ -100,8 +94,12 @@ function Kpi({
   spark: Array<Record<string, number>>
   sparkKey: string
   sparkColor: string
-  gradId: string
 }) {
+  const values = spark.map((point) => point[sparkKey])
+  const scale = Math.max(1, ...values)
+  const points = values.map((value, index) =>
+    `${(index * 100) / Math.max(1, values.length - 1)},${32 - (value * 30) / scale}`
+  ).join(' ')
   return (
     <Card hover className="p-[18px]">
       <div className="flex items-start justify-between gap-2">
@@ -122,27 +120,9 @@ function Kpi({
         {sub}
       </div>
 
-      <div className="mt-3 h-9">
-        <ResponsiveContainer width="100%" height="100%">
-          <AreaChart data={spark} margin={{ top: 2, right: 0, left: 0, bottom: 0 }}>
-            <defs>
-              <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={sparkColor} stopOpacity={0.32} />
-                <stop offset="100%" stopColor={sparkColor} stopOpacity={0} />
-              </linearGradient>
-            </defs>
-            <Area
-              type="monotone"
-              dataKey={sparkKey}
-              stroke={sparkColor}
-              strokeWidth={1.75}
-              fill={`url(#${gradId})`}
-              isAnimationActive={false}
-              dot={false}
-            />
-          </AreaChart>
-        </ResponsiveContainer>
-      </div>
+      <svg viewBox="0 0 100 34" preserveAspectRatio="none" aria-hidden="true" className="mt-3 h-9 w-full">
+        <polyline points={points} fill="none" stroke={sparkColor} strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
+      </svg>
     </Card>
   )
 }

@@ -29,14 +29,6 @@ export function absoluteTime(iso: string): string {
   })
 }
 
-/** Compact number formatting, e.g. 117346 -> "117.3K". */
-export function compactNumber(n: number): string {
-  return new Intl.NumberFormat(undefined, {
-    notation: 'compact',
-    maximumFractionDigits: 1,
-  }).format(n)
-}
-
 export function thousands(n: number): string {
   return new Intl.NumberFormat().format(n)
 }

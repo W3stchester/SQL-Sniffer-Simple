@@ -1,11 +1,9 @@
 import { Shield } from 'lucide-react'
-import type { HealthResponse, ModelResponse } from '../types'
+import type { ModelResponse } from '../types'
 
 export default function Footer({
-  health,
   model,
 }: {
-  health: HealthResponse | null
   model: ModelResponse | null
 }) {
   return (
@@ -19,7 +17,6 @@ export default function Footer({
         <div className="flex items-center gap-3 font-mono text-[11.5px]">
           {model && <span>{model.model}</span>}
           {model?.sklearn_version && <span>scikit-learn {model.sklearn_version}</span>}
-          {health?.version && <span>v{health.version}</span>}
         </div>
       </div>
     </footer>

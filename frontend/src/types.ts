@@ -1,17 +1,19 @@
 // Shared API types for SQL-Sniffer (email alert and IP/geo fields omitted).
 
 export interface HealthResponse {
-  status: string
-  version?: string
+  status: 'ok' | 'degraded'
   model_loaded: boolean
+  error?: string
 }
+
+export type Verdict = 'Suspicious' | 'Normal'
 
 export interface ScanEvent {
   id: number
   query: string
   prediction: 0 | 1
   confidence: number
-  verdict: 'Suspicious' | 'Normal' | string
+  verdict: Verdict
   attack_type: string | null
   ts: string
   method: string | null
@@ -29,14 +31,13 @@ export interface ConfusionMatrix {
   tp: number
 }
 
-interface ExperimentMetrics {
-  accuracy: number
-  precision: number
-  recall: number
-  f1: number
+export interface ExperimentMetrics extends Headline {
+  status?: undefined
   confusion_matrix: ConfusionMatrix
   samples: number
 }
+
+export type Experiment = ExperimentMetrics | { status: 'unavailable'; reason?: string }
 
 export interface Headline {
   accuracy: number
@@ -46,9 +47,11 @@ export interface Headline {
 }
 
 export interface ModelResponse {
-  headline: Headline
-  experiment_1: ExperimentMetrics
-  experiment_2_unseen: ExperimentMetrics
+  headline: Headline | null
+  experiment_1: Experiment
+  experiment_2_unseen: Experiment
+  experiment_2_grouped?: Experiment
+  evaluation_scope?: string
   model: string
   features: { n_features: number; vectorizer?: string }
   datasets?: {
@@ -77,13 +80,7 @@ export interface StatsResponse {
     normal: number
     attack_rate: number
   }
-  last_24h: { attacks: number }
+  last_24h: { attacks: number; normal: number }
   timeseries: TimeseriesBucket[]
   by_type: ByType[]
-  model: {
-    accuracy: number
-    precision: number
-    recall: number
-    f1: number
-  }
 }

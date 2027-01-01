@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { AlertTriangle, Loader2, X } from 'lucide-react'
 
 /** Single-elevation enterprise panel container. */
@@ -122,26 +122,32 @@ export function ConfirmModal({
   onConfirm: () => void
   onCancel: () => void
 }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const cancel = useRef<HTMLButtonElement>(null)
+  const titleId = useId()
+  const descriptionId = useId()
   useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !busy) onCancel()
+    const dialog = ref.current
+    if (!dialog || !open) return
+    const previous = document.activeElement
+    dialog.showModal()
+    cancel.current?.focus()
+    return () => {
+      dialog.close()
+      if (previous instanceof HTMLElement) previous.focus()
     }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [open, busy, onCancel])
-
-  if (!open) return null
+  }, [open])
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-[2px]"
-      onClick={() => {
+    <dialog
+      ref={ref}
+      className="m-auto w-[calc(100%-2rem)] max-w-md rounded-[10px] bg-transparent p-0 text-inherit backdrop:bg-black/70"
+      aria-labelledby={titleId}
+      aria-describedby={descriptionId}
+      onCancel={(event) => {
+        event.preventDefault()
         if (!busy) onCancel()
       }}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="confirm-modal-title"
     >
       <div
         className="w-full max-w-md rounded-[10px] border border-[rgba(148,163,184,0.24)] bg-[#12161f] p-5 shadow-2xl"
@@ -154,12 +160,12 @@ export function ConfirmModal({
             </span>
             <div>
               <h3
-                id="confirm-modal-title"
+                id={titleId}
                 className="text-[15px] font-semibold tracking-[-0.015em] text-[#f1f5f9]"
               >
                 {title}
               </h3>
-              <p className="mt-1 text-[12.5px] leading-relaxed text-[#94a3b8]">
+              <p id={descriptionId} className="mt-1 text-[12.5px] leading-relaxed text-[#94a3b8]">
                 {description}
               </p>
             </div>
@@ -186,6 +192,7 @@ export function ConfirmModal({
 
         <div className="mt-5 flex items-center justify-end gap-2.5">
           <button
+            ref={cancel}
             type="button"
             disabled={busy}
             onClick={onCancel}
@@ -204,6 +211,6 @@ export function ConfirmModal({
           </button>
         </div>
       </div>
-    </div>
+    </dialog>
   )
 }

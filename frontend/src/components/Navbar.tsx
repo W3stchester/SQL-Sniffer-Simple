@@ -75,12 +75,14 @@ export function Topbar({
   menuOpen,
   setMenuOpen,
   onReset,
+  resetDisabled,
 }: {
   activeId: string
   setActiveId: (id: string) => void
   menuOpen: boolean
   setMenuOpen: (open: boolean | ((prev: boolean) => boolean)) => void
   onReset: () => Promise<void>
+  resetDisabled: boolean
 }) {
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -146,7 +148,7 @@ export function Topbar({
             setResetError(null)
             setConfirmOpen(true)
           }}
-          disabled={busy}
+          disabled={busy || resetDisabled}
           title="Clear all recorded detections"
           className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[rgba(148,163,184,0.24)] bg-[#171d29] px-3 text-[12.5px] font-semibold text-[#cbd5e1] transition hover:border-[rgba(244,63,94,0.45)] hover:bg-rose-500/10 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-50"
         >
@@ -215,6 +217,7 @@ export function Sidebar({
                 <a
                   key={id}
                   href={href}
+                  aria-current={active ? 'location' : undefined}
                   onClick={() => {
                     setActiveId(id)
                     setMenuOpen(false)
@@ -241,11 +244,7 @@ export function Sidebar({
         <div
           className="flex shrink-0 items-center gap-2.5 rounded-lg border border-[rgba(148,163,184,0.13)] bg-[#12161f] px-3 py-2.5 text-[#8b95a7]"
           title={
-            online
-              ? health?.version
-                ? `Backend online - v${health.version}`
-                : 'Backend online'
-              : 'Backend unreachable'
+            online ? 'Backend online' : health?.error || healthError || 'Backend unreachable'
           }
         >
           <Server className="h-[15px] w-[15px] shrink-0 text-[#8b95a7]" />
@@ -262,8 +261,8 @@ export function Sidebar({
                 }`}
               />
               <span>
-                {online ? 'Backend online' : 'Backend offline'} -{' '}
-                {health?.model_loaded ? 'Model ready' : '—'}
+                {online ? 'Backend online' : health?.status === 'degraded' && !healthError
+                  ? 'Model unavailable' : healthError ? 'Backend offline' : 'Connecting'}
               </span>
             </span>
           </div>

@@ -8,14 +8,11 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-try:
-    from dotenv import load_dotenv
-    load_dotenv()
-except Exception:  # python-dotenv missing -> rely on real env vars
-    pass
+from dotenv import load_dotenv
 
 # ---- Paths ----
 BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(BASE_DIR / ".env")
 DATA_DIR = BASE_DIR / "data"
 ML_DIR = BASE_DIR / "ml"
 ARTIFACTS_DIR = ML_DIR / "artifacts"
@@ -23,26 +20,38 @@ RESULTS_DIR = ML_DIR / "results"
 LOGS_DIR = BASE_DIR / "logs"
 RUNTIME_DIR = BASE_DIR / "runtime"
 
-for _d in (LOGS_DIR, RUNTIME_DIR, ARTIFACTS_DIR, RESULTS_DIR):
-    _d.mkdir(parents=True, exist_ok=True)
-
 # ---- ML artifacts ----
 MODEL_PATH = ARTIFACTS_DIR / "ML_model.pkl"
 VECTORIZER_PATH = ARTIFACTS_DIR / "vectorizer.joblib"
 METRICS_PATH = ARTIFACTS_DIR / "metrics.json"
+ACTIVE_BUNDLE = ARTIFACTS_DIR / "active.joblib"
 
 # ---- Datasets (Modified = experiment 1 / train ; clean = experiment 2 / eval) ----
 TRAIN_DATASET = DATA_DIR / "train.csv"
 EVAL_DATASET = DATA_DIR / "eval-test.csv"
 
 # ---- Database & logs ----
-DB_PATH = RUNTIME_DIR / "sql-sniffer.db"
-ACCESS_LOG_PATH = Path(os.getenv("ACCESS_LOG_PATH", str(LOGS_DIR / "access.log")))
-if not ACCESS_LOG_PATH.is_absolute():
-    ACCESS_LOG_PATH = BASE_DIR / ACCESS_LOG_PATH
+def project_path(value: str | Path) -> Path:
+    return BASE_DIR / value
+
+
+DB_PATH = project_path(os.getenv("DB_PATH", str(RUNTIME_DIR / "sql-sniffer.db")))
+MONITOR_LOG_PATH = project_path(
+    os.getenv("MONITOR_LOG_PATH") or os.getenv("ACCESS_LOG_PATH") or LOGS_DIR / "monitor.log"
+)
+MAX_QUERY_LENGTH = 8192
+MAX_LOG_LINE_BYTES = 65536
+MAX_PARAMETER_VALUES = 64
 
 # ---- Web server ----
 HOST = os.getenv("HOST", "127.0.0.1")
-PORT = int(os.getenv("PORT", "5000"))
 
-VERSION = "1.0.0"
+
+def server_port() -> int:
+    try:
+        port = int(os.getenv("PORT", "5000"))
+    except ValueError:
+        port = 0
+    if not 1 <= port <= 65535:
+        raise ValueError("PORT must be an integer between 1 and 65535")
+    return port

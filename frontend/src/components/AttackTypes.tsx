@@ -1,120 +1,47 @@
-import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts'
 import { ShieldAlert } from 'lucide-react'
 import type { ByType } from '../types'
 import { Card, EmptyState, SectionHeader, Skeleton } from './ui'
 
-// SQL-Sniffer chart palette: sky, indigo, amber, rose, emerald, slate
-const PALETTE = [
-  '#38bdf8',
-  '#818cf8',
-  '#f59e0b',
-  '#f43f5e',
-  '#10b981',
-  '#64748b',
-  '#60a5fa',
-  '#fb7185',
-]
-
-interface SliceTooltip {
-  name: string
-  value: number
-  payload: { type: string; count: number }
-}
+const palette = ['#38bdf8', '#818cf8', '#f59e0b', '#f43f5e', '#10b981', '#64748b', '#60a5fa', '#fb7185']
 
 export default function AttackTypes({ data }: { data: ByType[] | null }) {
-  const total = data?.reduce((s, d) => s + d.count, 0) ?? 0
-
+  const total = data?.reduce((sum, row) => sum + row.count, 0) ?? 0
+  let offset = 0
+  const slices = data?.map((row, index) => {
+    const percent = total ? (row.count * 100) / total : 0
+    const slice = { ...row, percent, offset, color: palette[index % palette.length] }
+    offset += percent
+    return slice
+  })
   return (
     <section id="attacks" className="h-full">
-      <Card className="flex h-full flex-col p-5">
-        <SectionHeader
-          eyebrow="Breakdown"
-          title="Attack Types"
-          subtitle="Distribution of detected injection techniques."
-        />
-
-        {!data ? (
-          <Skeleton className="h-64 w-full" />
-        ) : data.length === 0 ? (
-          <EmptyState
-            icon={<ShieldAlert className="h-7 w-7" />}
-            title="No attacks detected yet"
-            hint="Detected techniques will appear here."
-          />
+      <Card className="h-full p-5">
+        <SectionHeader eyebrow="Breakdown" title="Attack Types" subtitle="Category inferred from text patterns." />
+        {!slices ? <Skeleton className="h-64 w-full" /> : !total ? (
+          <EmptyState icon={<ShieldAlert className="h-7 w-7" />} title="No suspicious events yet" />
         ) : (
-          <div className="flex flex-1 flex-col items-center gap-4 sm:flex-row">
-            {/* Donut */}
-            <div className="relative h-40 w-40 shrink-0">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={data}
-                    dataKey="count"
-                    nameKey="type"
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={48}
-                    outerRadius={70}
-                    paddingAngle={2}
-                    stroke="none"
-                    animationDuration={500}
-                  >
-                    {data.map((_, i) => (
-                      <Cell key={i} fill={PALETTE[i % PALETTE.length]} />
-                    ))}
-                  </Pie>
-                  <Tooltip
-                    content={({ active, payload }) => {
-                      if (!active || !payload?.length) return null
-                      const p = payload[0] as unknown as SliceTooltip
-                      const pct = total ? ((p.value / total) * 100).toFixed(1) : '0'
-                      return (
-                        <div className="rounded-md border border-[rgba(148,163,184,0.24)] bg-[#151b26] px-2.5 py-1.5 text-[11.5px] shadow-lg">
-                          <div className="font-semibold text-[#f1f5f9]">
-                            {p.payload.type}
-                          </div>
-                          <div className="font-mono text-[#8b95a7]">
-                            {p.value} events - {pct}%
-                          </div>
-                        </div>
-                      )
-                    }}
+          <div className="flex flex-col items-center gap-4 sm:flex-row">
+            <div className="relative h-36 w-36 shrink-0" aria-hidden="true">
+              <svg viewBox="0 0 100 100" className="h-full w-full -rotate-90">
+                {slices.map((slice) => (
+                  <circle key={slice.type} cx="50" cy="50" r="39" pathLength="100" fill="none"
+                    stroke={slice.color} strokeWidth="12" strokeDasharray={`${slice.percent} ${100 - slice.percent}`}
+                    strokeDashoffset={-slice.offset}
                   />
-                </PieChart>
-              </ResponsiveContainer>
-              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-                <span className="font-mono text-2xl font-bold tabular-nums text-[#f1f5f9]">
-                  {total}
-                </span>
-                <span className="text-[11px] font-medium text-[#647084]">
-                  attacks
-                </span>
-              </div>
+                ))}
+              </svg>
+              <span className="absolute inset-0 grid place-items-center text-xl font-semibold">{total}</span>
             </div>
-
-            {/* Legend */}
-            <div className="flex w-full min-w-0 flex-col gap-2">
-              {data.map((d, i) => {
-                const pct = total ? (d.count / total) * 100 : 0
-                return (
-                  <div key={d.type} className="flex items-center gap-2 text-[12.5px]">
-                    <span
-                      className="h-2 w-2 shrink-0 rounded-sm"
-                      style={{ backgroundColor: PALETTE[i % PALETTE.length] }}
-                    />
-                    <span className="flex-1 truncate text-[#cbd5e1]">
-                      {d.type}
-                    </span>
-                    <span className="font-mono text-[11.5px] tabular-nums text-[#647084]">
-                      {pct.toFixed(0)}%
-                    </span>
-                    <span className="w-7 text-right font-mono font-semibold tabular-nums text-[#f1f5f9]">
-                      {d.count}
-                    </span>
-                  </div>
-                )
-              })}
-            </div>
+            <ul className="w-full min-w-0 space-y-2 text-xs">
+              {slices.map((slice) => (
+                <li key={slice.type} className="flex items-center gap-2">
+                  <span className="h-2 w-2 shrink-0 rounded-sm" style={{ backgroundColor: slice.color }} aria-hidden="true" />
+                  <span className="flex-1">{slice.type}</span>
+                  <span className="font-mono text-slate-400">{slice.percent.toFixed(1)}%</span>
+                  <span className="font-mono">{slice.count}</span>
+                </li>
+              ))}
+            </ul>
           </div>
         )}
       </Card>

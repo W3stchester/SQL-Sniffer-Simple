@@ -1,105 +1,104 @@
-"""
-Usage:
-    python backend/monitor.py                 # tails ACCESS_LOG_PATH from .env
-    python backend/monitor.py /var/log/apache2/access.log
-"""
+"""Follow a combined access log and store one result per inspected request."""
 from __future__ import annotations
 
-import subprocess
+import argparse
+import logging
+import os
 import sys
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
-_BACKEND_DIR = Path(__file__).resolve().parent
-sys.path.insert(0, str(_BACKEND_DIR))
-sys.path.insert(0, str(_BACKEND_DIR.parent))
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import accesslog  # noqa: E402
-import database  # noqa: E402
-import detection  # noqa: E402
-from config import ACCESS_LOG_PATH  # noqa: E402
+from backend import accesslog, database, detection
+from config import MAX_LOG_LINE_BYTES, MONITOR_LOG_PATH
 
 
 def predict_log_entry(log_line: str) -> str:
-    request = accesslog.extract_request(log_line)
-    if request is None or not request[2]:
+    entry = accesslog.parse_line(log_line)
+    if entry is None or entry.timestamp is None:
         return "Uninspected"
-    method, path, values = request
-    result = max(
-        (detection.detect(value) for value in values),
-        key=lambda event: (event["prediction"], event["confidence"]),
+    result = detection.detect_most_suspicious(entry.values)
+    event = dict(
+        result, method=entry.method, path=entry.path, user_agent=entry.user_agent,
+        source="monitor", log_line=log_line.rstrip("\r\n"), ts=entry.timestamp,
     )
-
-    event = {
-        **result,
-        "method": method,
-        "path": path,
-        "user_agent": accesslog.extract_user_agent(log_line),
-        "source": "monitor",
-    }
-    database.insert_event(event)
+    if not database.insert_monitored_event(event):
+        return "Before reset"
     return result["verdict"]
 
 
-def _follow_with_tail(path: Path):
-    proc = subprocess.Popen(
-        ["tail", "-f", "-n", "0", str(path)],
-        stdout=subprocess.PIPE, text=True, bufsize=1,
-    )
-    assert proc.stdout is not None
-    for line in proc.stdout:
-        yield line
-
-
-def _follow_pure_python(path: Path):
-    """Fallback follower when `tail` is unavailable (e.g. Windows)."""
-    with open(path, "r", encoding="utf-8", errors="replace") as f:
-        f.seek(0, 2)
-        while True:
-            line = f.readline()
-            if not line:
-                time.sleep(0.3)
-                continue
-            yield line
+def follow(path: Path, *, from_start: bool = False, interval: float = 0.2) -> Iterator[str]:
+    first = True
+    position = 0
+    identity = None
+    pending = bytearray()
+    over_limit = False
+    while True:
+        ready = []
+        read = False
+        try:
+            with path.open("rb") as stream:
+                opened = os.fstat(stream.fileno())
+                current = opened.st_dev, opened.st_ino
+                if first:
+                    position = 0 if from_start else opened.st_size
+                elif identity != current or opened.st_size < position:
+                    position = 0
+                    pending.clear()
+                    over_limit = False
+                first = False
+                identity = current
+                stream.seek(position)
+                for _ in range(64):
+                    chunk = stream.readline(MAX_LOG_LINE_BYTES + 1)
+                    if not chunk:
+                        break
+                    read = True
+                    over_limit = over_limit or len(pending) + len(chunk) > MAX_LOG_LINE_BYTES
+                    if not over_limit:
+                        pending.extend(chunk)
+                    if chunk.endswith(b"\n"):
+                        if not over_limit:
+                            ready.append(pending.decode("utf-8", errors="replace"))
+                        pending.clear()
+                        over_limit = False
+                position = stream.tell()
+        except FileNotFoundError:
+            first = False
+        except OSError as exc:
+            logging.warning("Could not read %s: %s", path, exc)
+        yield from ready
+        if not read:
+            time.sleep(interval)
 
 
 def main() -> None:
-    path = Path(sys.argv[1]) if len(sys.argv) > 1 else ACCESS_LOG_PATH
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.touch(exist_ok=True)
-    database.init_db()
-
-    if not detection.model_loaded():
-        print("Model artifacts missing. Run `python ml/train_model.py` first.")
-        sys.exit(1)
-
-    print(f"Monitoring started on {path} ...")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("path", type=Path, nargs="?", default=MONITOR_LOG_PATH)
+    parser.add_argument("--from-start", action="store_true")
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO)
     try:
-        follower = _follow_with_tail(path)
-        try:
-            first = next(follower)
-        except (FileNotFoundError, OSError):
-            follower = _follow_pure_python(path)
-            first = None
-    except FileNotFoundError:
-        follower = _follow_pure_python(path)
-        first = None
-
+        detection.load_active()
+        args.path.parent.mkdir(parents=True, exist_ok=True)
+        args.path.touch(exist_ok=True)
+        database.init_db()
+    except (detection.ModelUnavailable, OSError, database.DatabaseError) as exc:
+        parser.exit(1, f"{exc}\n")
+    print(f"Monitoring {args.path}", flush=True)
     try:
-        if first is not None:
-            _handle(first)
-        for line in follower:
-            _handle(line)
+        for line in follow(args.path, from_start=args.from_start):
+            try:
+                verdict = predict_log_entry(line)
+            except (database.DatabaseError, detection.ModelUnavailable):
+                logging.exception("Could not process log record")
+            else:
+                print(f"{verdict:12s} | {line.strip()[:120]}", flush=True)
     except KeyboardInterrupt:
         print("\nMonitoring stopped.")
-
-
-def _handle(line: str) -> None:
-    if not line.strip():
-        return
-    result = predict_log_entry(line)
-    flag = "[ALERT]" if result == "Suspicious" else "       "
-    print(f"{flag} {result:10s} | {line.strip()[:120]}")
 
 
 if __name__ == "__main__":

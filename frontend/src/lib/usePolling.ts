@@ -1,59 +1,55 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 
-interface PollingState<T> {
-  data: T | null
-  error: string | null
-  /** True once at least one successful fetch has completed. */
-  ready: boolean
-  refresh: () => void
-}
-
-/**
- * Polls an async fetcher on an interval. Aborts in-flight requests on unmount,
- * keeps the last good data on transient errors, and exposes a manual refresh.
- */
-export function usePolling<T>(
-  fetcher: (signal: AbortSignal) => Promise<T>,
-  intervalMs = 4000,
-): PollingState<T> {
-  const [data, setData] = useState<T | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [ready, setReady] = useState(false)
-
-  // Keep the latest fetcher without retriggering the effect each render.
-  const fetcherRef = useRef(fetcher)
-  fetcherRef.current = fetcher
-
-  const tick = useCallback(async (signal: AbortSignal) => {
-    try {
-      const result = await fetcherRef.current(signal)
-      if (signal.aborted) return
-      setData(result)
-      setError(null)
-      setReady(true)
-    } catch (err) {
-      if (signal.aborted || (err as Error).name === 'AbortError') return
-      setError((err as Error).message || 'Request failed')
-    }
-  }, [])
-
+export function usePolling<T>(fetcher: (signal: AbortSignal) => Promise<T>, intervalMs: number) {
+  const [state, setState] = useState<{ data: T | null; error: string | null }>({ data: null, error: null })
   const [nonce, setNonce] = useState(0)
-  const refresh = useCallback(() => setNonce((n) => n + 1), [])
+  const refresh = useCallback(() => setNonce((current) => current + 1), [])
+  const clear = useCallback(() => setState({ data: null, error: null }), [])
 
   useEffect(() => {
-    const controller = new AbortController()
-    void tick(controller.signal)
-    if (intervalMs > 0) {
-      const id = window.setInterval(() => {
-        void tick(controller.signal)
-      }, intervalMs)
-      return () => {
-        controller.abort()
-        window.clearInterval(id)
+    let controller: AbortController | null = null
+    let timer = 0
+    let failures = 0
+    async function tick() {
+      if (controller || document.hidden) return
+      const current = new AbortController()
+      controller = current
+      try {
+        const result = await fetcher(current.signal)
+        if (!current.signal.aborted) {
+          failures = 0
+          setState({ data: result, error: null })
+        }
+      } catch (error) {
+        if (!current.signal.aborted) {
+          failures++
+          setState((prior) => ({
+            data: prior.data, error: error instanceof Error ? error.message : 'Request failed',
+          }))
+        }
+      } finally {
+        if (controller === current) controller = null
+        if (!current.signal.aborted && !document.hidden) {
+          timer = window.setTimeout(tick, Math.min(intervalMs * 2 ** failures, 60000))
+        }
       }
     }
-    return () => controller.abort()
-  }, [tick, intervalMs, nonce])
+    function stop() {
+      window.clearTimeout(timer)
+      controller?.abort()
+      controller = null
+    }
+    function onVisibilityChange() {
+      if (document.hidden) stop()
+      else void tick()
+    }
+    void tick()
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      stop()
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
+  }, [fetcher, intervalMs, nonce])
 
-  return { data, error, ready, refresh }
+  return { ...state, refresh, clear }
 }

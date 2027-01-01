@@ -1,18 +1,20 @@
 """
-Usage:
-    python backend/simulate_traffic.py            # ~40 mixed requests
-    python backend/simulate_traffic.py 200 0.35   # 200 requests, 35% malicious
-    python backend/simulate_traffic.py loop       # continuous stream
+Append synthetic records to the local monitor input. No HTTP requests are sent.
 """
 from __future__ import annotations
 
+import argparse
 import random
 import sys
 import time
 
-import requests
+from pathlib import Path
 
-API = "http://127.0.0.1:5000/api/scan"
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from backend.accesslog import append_line, format_line
+from config import MONITOR_LOG_PATH
 
 BENIGN = [
     "john_doe_2024", "iphone 15 pro max", "best pizza near me", "blue running shoes",
@@ -35,46 +37,35 @@ UAS = [
 ]
 
 
-def send(query: str) -> None:
-    try:
-        r = requests.post(API, json={
-            "query": query,
-            "user_agent": random.choice(UAS),
-            "source": "demo",
-        }, timeout=5)
-        d = r.json()
-        flag = "ATTACK " if d.get("prediction") == 1 else "ok     "
-        print(f"  {flag} {d.get('confidence',0):5.1%} {d.get('attack_type') or '':22s} | {query[:48]}")
-    except requests.RequestException as e:
-        print(f"  ! request failed (is the server running?): {e}")
-        sys.exit(1)
-
-
-def one_round(p_malicious: float) -> None:
-    if random.random() < p_malicious:
-        send(random.choice(MALICIOUS))
-    else:
-        send(random.choice(BENIGN))
-
-
 def main() -> None:
-    args = sys.argv[1:]
-    if args and args[0] == "loop":
-        print("Streaming demo traffic (Ctrl+C to stop)...")
-        try:
-            while True:
-                one_round(0.3)
-                time.sleep(random.uniform(0.4, 1.6))
-        except KeyboardInterrupt:
-            print("\nStopped.")
-        return
-    n = int(args[0]) if args else 40
-    p = float(args[1]) if len(args) > 1 else 0.3
-    print(f"Sending {n} requests (~{p:.0%} malicious) to {API} ...")
-    for _ in range(n):
-        one_round(p)
-        time.sleep(0.05)
-    print("Done.")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("count", nargs="?", default="40", help="positive count or 'loop'")
+    parser.add_argument("ratio", nargs="?", type=float, default=0.3)
+    parser.add_argument("--log", type=Path, default=MONITOR_LOG_PATH)
+    parser.add_argument("--seed", type=int)
+    args = parser.parse_args()
+    try:
+        remaining = None if args.count == "loop" else int(args.count)
+    except ValueError:
+        parser.error("count must be a positive integer or 'loop'")
+    if remaining is not None and remaining < 1:
+        parser.error("count must be positive")
+    if not 0 <= args.ratio <= 1:
+        parser.error("ratio must be between 0 and 1")
+    rng = random.Random(args.seed)
+    print(f"Writing synthetic requests to {args.log}", flush=True)
+    try:
+        while remaining is None or remaining > 0:
+            templates = MALICIOUS if rng.random() < args.ratio else BENIGN
+            agent = f"SQL-Sniffer-Simulator/1.0 {rng.choice(UAS)}"
+            append_line(args.log, format_line("GET", "/search", rng.choice(templates), agent))
+            if remaining is not None:
+                remaining -= 1
+            time.sleep(rng.uniform(0.4, 1.6) if remaining is None else 0.05)
+    except KeyboardInterrupt:
+        print("\nStopped.")
+    except OSError as exc:
+        parser.exit(1, f"{exc}\n")
 
 
 if __name__ == "__main__":

@@ -21,7 +21,6 @@ htmlcov/
 node_modules/
 frontend/.vite/
 /frontend/dist/
-frontend/dist/
 *.tsbuildinfo
 *.log
 npm-debug.log*
@@ -31,6 +30,11 @@ yarn-error.log*
 # ---- Runtime state (regenerated at run time) ----
 runtime/
 logs/
+/ml/results/qt*/
+/ml/results/train*/
+/ml/results/test*/
+/ml/artifacts/active.joblib
+*.whl
 *.db
 *.db-journal
 *.db-wal

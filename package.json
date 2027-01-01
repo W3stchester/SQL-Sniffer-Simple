@@ -1,13 +1,13 @@
 {
   "name": "sql-sniffer",
   "private": true,
-  "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "postinstall": "node -e \"if(!require('fs').existsSync('frontend/node_modules/vite'))require('child_process').execSync('npm --prefix frontend install --no-audit --no-fund',{stdio:'inherit'})\"",
+    "setup": "npm ci --prefix frontend",
     "dev": "npm --prefix frontend run dev",
     "build": "npm --prefix frontend run build",
     "preview": "npm --prefix frontend run preview",
-    "lint": "npx --prefix frontend tsc -p frontend/tsconfig.app.json --noEmit"
+    "lint": "npm --prefix frontend run typecheck",
+    "test": "npm --prefix frontend test"
   }
 }

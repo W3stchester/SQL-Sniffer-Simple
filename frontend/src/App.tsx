@@ -1,24 +1,28 @@
-import { useCallback, useState } from 'react'
+import { lazy, Suspense, useCallback, useState } from 'react'
 import { getEvents, getHealth, getModel, getStats, postReset } from './lib/api'
 import { usePolling } from './lib/usePolling'
 import { Sidebar, Topbar, useNavState } from './components/Navbar'
 import Scanner from './components/Scanner'
-import KpiCards from './components/KpiCards'
-import ThreatTimeline from './components/ThreatTimeline'
-import AttackTypes from './components/AttackTypes'
 import LiveFeed from './components/LiveFeed'
 import ModelPerformance from './components/ModelPerformance'
 import Footer from './components/Footer'
+import type { Verdict } from './types'
+import { Card, EmptyState, Skeleton } from './components/ui'
+
+const KpiCards = lazy(() => import('./components/KpiCards'))
+const ThreatTimeline = lazy(() => import('./components/ThreatTimeline'))
+const AttackTypes = lazy(() => import('./components/AttackTypes'))
 
 export default function App() {
-  // Live polling: stats + events every 4s, health every 10s. Model loads once + on reset.
+  const [filter, setFilter] = useState<Verdict | null>(null)
   const health = usePolling(getHealth, 10000)
   const stats = usePolling(getStats, 4000)
   const events = usePolling(
-    useCallback((signal: AbortSignal) => getEvents(50, undefined, signal), []),
+    useCallback((signal: AbortSignal) => getEvents(filter, signal), [filter]),
     4000,
   )
-  const model = usePolling(getModel, 0)
+  const model = usePolling(getModel, 30000)
+  const online = health.data?.status === 'ok' && !health.error
   const { activeId, setActiveId, menuOpen, setMenuOpen } = useNavState('app-scroll')
 
   const [resetCount, setResetCount] = useState(0)
@@ -33,6 +37,9 @@ export default function App() {
   const handleReset = useCallback(async () => {
     await postReset()
     setResetCount((c) => c + 1)
+    setFilter(null)
+    stats.clear()
+    events.clear()
     setActiveId('scanner')
     document.getElementById('app-scroll')?.scrollTo({ top: 0 })
     health.refresh()
@@ -49,6 +56,7 @@ export default function App() {
         menuOpen={menuOpen}
         setMenuOpen={setMenuOpen}
         onReset={handleReset}
+        resetDisabled={!stats.data || !!stats.error}
       />
 
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -73,34 +81,42 @@ export default function App() {
               key={`scanner-${resetCount}`}
               model={model.data}
               onScanned={handleScanned}
+              disabled={!online}
             />
 
-            <section id="overview">
-              <KpiCards stats={stats.data} />
-            </section>
-
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
-              <div className="lg:col-span-3">
-                <ThreatTimeline timeseries={stats.data?.timeseries ?? null} />
-              </div>
-              <div className="lg:col-span-2">
-                <AttackTypes data={stats.data?.by_type ?? null} />
-              </div>
-            </div>
+            {!stats.data && stats.error ? (
+              <section id="overview"><Card><EmptyState title="Traffic statistics unavailable" hint={stats.error} /></Card></section>
+            ) : (
+              <Suspense fallback={<Skeleton className="h-48" />}>
+                <section id="overview">
+                  {stats.error && <p role="status">Showing the last available traffic statistics.</p>}
+                  <KpiCards stats={stats.data} />
+                </section>
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
+                  <div className="lg:col-span-3">
+                    <ThreatTimeline timeseries={stats.data?.timeseries ?? null} />
+                  </div>
+                  <div className="lg:col-span-2">
+                    <AttackTypes data={stats.data?.by_type ?? null} />
+                  </div>
+                </div>
+              </Suspense>
+            )}
 
             <LiveFeed
               key={`feed-${resetCount}`}
               events={events.data?.events ?? null}
-              ready={events.ready}
               error={events.error}
+              filter={filter}
+              onFilter={(next) => { events.clear(); setFilter(next); events.refresh() }}
             />
 
-            <ModelPerformance model={model.data} />
+            <ModelPerformance model={model.data} error={model.error} />
           </main>
         </div>
       </div>
 
-      <Footer health={health.data} model={model.data} />
+      <Footer model={model.data} />
     </div>
   )
 }

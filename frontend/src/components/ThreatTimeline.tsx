@@ -1,146 +1,48 @@
-import {
-  Area,
-  AreaChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts'
 import type { TimeseriesBucket } from '../types'
 import { Card, SectionHeader, Skeleton } from './ui'
 
-interface TooltipPayload {
-  name: string
-  value: number
-  color: string
-  dataKey: string
-}
-
-function ChartTooltip({
-  active,
-  payload,
-  label,
-}: {
-  active?: boolean
-  payload?: TooltipPayload[]
-  label?: string
-}) {
-  if (!active || !payload || payload.length === 0) return null
-  return (
-    <div className="rounded-md border border-[rgba(148,163,184,0.24)] bg-[#151b26] px-2.5 py-2 shadow-lg">
-      <div className="mb-1 font-mono text-[11px] font-semibold text-[#cbd5e1]">
-        {label}
-      </div>
-      {payload.map((p) => (
-        <div key={p.dataKey} className="flex items-center gap-2 text-[11.5px]">
-          <span
-            className="h-2 w-2 rounded-sm"
-            style={{ backgroundColor: p.color }}
-          />
-          <span className="text-[#8b95a7]">{p.name}</span>
-          <span className="ml-auto font-mono font-semibold tabular-nums text-[#f1f5f9]">
-            {p.value}
-          </span>
-        </div>
-      ))}
-    </div>
-  )
-}
-
-export default function ThreatTimeline({
-  timeseries,
-}: {
-  timeseries: TimeseriesBucket[] | null
-}) {
+export default function ThreatTimeline({ timeseries }: { timeseries: TimeseriesBucket[] | null }) {
+  const series = timeseries ?? []
+  const max = Math.max(1, ...series.flatMap((point) => [point.attacks, point.normal]))
+  const keys = [{ key: 'attacks', color: '#f43f5e' }, { key: 'normal', color: '#38bdf8' }] as const
   return (
     <section id="timeline" className="h-full">
-      <Card className="flex h-full flex-col p-5">
-        <SectionHeader
-          eyebrow="Last 24 hours"
-          title="Threat Timeline"
-          subtitle="Hourly volume of flagged attacks versus normal traffic."
-          right={
-            <div className="flex items-center gap-4 text-[12px]">
-              <span className="inline-flex items-center gap-1.5 text-[#8b95a7]">
-                <span className="h-2 w-2 rounded-sm bg-[#f43f5e]" />
-                Attacks
-              </span>
-              <span className="inline-flex items-center gap-1.5 text-[#8b95a7]">
-                <span className="h-2 w-2 rounded-sm bg-[#38bdf8]" />
-                Normal
-              </span>
+      <Card className="h-full p-5">
+        <SectionHeader eyebrow="Last 24 hours" title="Threat Timeline"
+          subtitle="Hourly volume in UTC, including the partial hours at each end." />
+        {!timeseries ? <Skeleton className="h-64 w-full" /> : (
+          <>
+            <div className="flex gap-4 text-xs text-slate-400">
+              {keys.map(({ key, color }) => <span key={key} style={{ color }} className="capitalize">{key}</span>)}
             </div>
-          }
-        />
-
-        {!timeseries ? (
-          <Skeleton className="h-64 w-full" />
-        ) : (
-          <div className="h-64 w-full flex-1">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart
-                data={timeseries}
-                margin={{ top: 8, right: 8, left: -16, bottom: 0 }}
-              >
-                <defs>
-                  <linearGradient id="grad-normal" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#38bdf8" stopOpacity={0.35} />
-                    <stop offset="100%" stopColor="#38bdf8" stopOpacity={0.02} />
-                  </linearGradient>
-                  <linearGradient id="grad-attacks" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#f43f5e" stopOpacity={0.42} />
-                    <stop offset="100%" stopColor="#f43f5e" stopOpacity={0.02} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid
-                  strokeDasharray="3 3"
-                  stroke="rgba(148,163,184,0.1)"
-                  vertical={false}
-                />
-                <XAxis
-                  dataKey="hour"
-                  tick={{ fill: '#647084', fontSize: 11 }}
-                  tickLine={false}
-                  axisLine={{ stroke: 'rgba(148,163,184,0.13)' }}
-                  interval={3}
-                />
-                <YAxis
-                  tick={{ fill: '#647084', fontSize: 11 }}
-                  tickLine={false}
-                  axisLine={false}
-                  allowDecimals={false}
-                  width={40}
-                />
-                <Tooltip
-                  content={<ChartTooltip />}
-                  cursor={{ stroke: 'rgba(56,189,248,0.35)', strokeWidth: 1 }}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="normal"
-                  name="Normal"
-                  stackId="1"
-                  stroke="#38bdf8"
-                  strokeWidth={1.75}
-                  fill="url(#grad-normal)"
-                  isAnimationActive
-                  animationDuration={500}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="attacks"
-                  name="Attacks"
-                  stackId="1"
-                  stroke="#f43f5e"
-                  strokeWidth={1.75}
-                  fill="url(#grad-attacks)"
-                  isAnimationActive
-                  animationDuration={500}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
+            <svg viewBox="0 0 400 100" preserveAspectRatio="none" className="mt-2 h-40 w-full" aria-hidden="true">
+              {[20, 45, 70, 95].map((row) => (
+                <line key={row} x1="2" x2="398" y1={row} y2={row} stroke="#374151" strokeWidth="0.5" />
+              ))}
+              {keys.map(({ key, color }) => {
+                const points = series.map((point, index) =>
+                  `${2 + (396 * index) / Math.max(1, series.length - 1)},${95 - (point[key] * 85) / max}`
+                ).join(' ')
+                return <polyline key={key} points={points} fill="none" stroke={color}
+                  strokeWidth="2" vectorEffect="non-scaling-stroke" />
+              })}
+            </svg>
+            <div className="mt-1 flex justify-between font-mono text-xs text-slate-400" aria-hidden="true">
+              {series.filter((_, index) => index % 4 === 0).map((point) => <span key={point.bucket}>{point.hour}</span>)}
+            </div>
+            <details className="mt-3 text-xs text-slate-300">
+              <summary>Hourly counts</summary>
+              <table className="mt-2 w-full text-left tabular-nums">
+                <thead><tr><th>UTC hour</th><th>Attacks</th><th>Normal</th></tr></thead>
+                <tbody>
+                  {series.map((point) => (
+                    <tr key={point.bucket}><th scope="row">{point.bucket.slice(0, 10)} {point.hour}</th>
+                      <td>{point.attacks}</td><td>{point.normal}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            </details>
+          </>
         )}
       </Card>
     </section>

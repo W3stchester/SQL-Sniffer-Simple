@@ -1,144 +1,180 @@
 from __future__ import annotations
 
 import sqlite3
-import sys
-import threading
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
+from threading import Lock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from config import DB_PATH  # noqa: E402
+from config import DB_PATH
 
-_local = threading.local()
-
+DatabaseError = sqlite3.Error
+VERDICTS = ("Suspicious", "Normal")
+_FIELDS = (
+    "ts", "query", "prediction", "confidence", "verdict", "attack_type",
+    "method", "path", "user_agent", "source", "log_line",
+)
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    ts          TEXT    NOT NULL,
-    query       TEXT    NOT NULL,
-    prediction  INTEGER NOT NULL,
-    confidence  REAL    NOT NULL,
-    verdict     TEXT    NOT NULL,
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    query TEXT NOT NULL,
+    prediction INTEGER NOT NULL,
+    confidence REAL NOT NULL,
+    verdict TEXT NOT NULL,
     attack_type TEXT,
-    method      TEXT,
-    path        TEXT,
-    user_agent  TEXT,
-    source      TEXT
+    method TEXT,
+    path TEXT,
+    user_agent TEXT,
+    source TEXT,
+    log_line TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
+CREATE INDEX IF NOT EXISTS idx_events_verdict_id ON events(verdict, id);
 CREATE INDEX IF NOT EXISTS idx_events_pred ON events(prediction);
+CREATE TABLE IF NOT EXISTS monitor_state (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    cleared_through TEXT NOT NULL
+);
 """
+_schema_lock = Lock()
 
 
-def _conn() -> sqlite3.Connection:
-    if getattr(_local, "conn", None) is None:
-        _local.conn = sqlite3.connect(DB_PATH, check_same_thread=False)
-        _local.conn.row_factory = sqlite3.Row
-        _local.conn.executescript(_SCHEMA)
-    return _local.conn
+@contextmanager
+def _connection(path: Path):
+    conn = sqlite3.connect(path, timeout=10)
+    conn.row_factory = sqlite3.Row
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
+
+
+@lru_cache(maxsize=16)
+def _initialize(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _connection(path) as conn:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.executescript(_SCHEMA)
+        conn.execute("BEGIN IMMEDIATE")
+        if "log_line" not in {row["name"] for row in conn.execute("PRAGMA table_info(events)")}:
+            conn.execute("ALTER TABLE events ADD COLUMN log_line TEXT")
 
 
 def init_db() -> None:
-    _conn().executescript(_SCHEMA)
+    with _schema_lock:
+        _initialize(DB_PATH)
 
 
-def _now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+@contextmanager
+def _conn():
+    init_db()
+    with _connection(DB_PATH) as conn:
+        yield conn
+
+
+def _iso(stamp: datetime) -> str:
+    return stamp.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _insert(conn: sqlite3.Connection, event: dict) -> int:
+    fields = ",".join(_FIELDS)
+    placeholders = ",".join("?" for _ in _FIELDS)
+    result = conn.execute(
+        f"INSERT INTO events ({fields}) VALUES ({placeholders})",
+        [event.get(field) for field in _FIELDS],
+    )
+    return int(result.lastrowid)
 
 
 def insert_event(event: dict) -> int:
-    fields = [
-        "ts", "query", "prediction", "confidence", "verdict", "attack_type",
-        "method", "path", "user_agent", "source",
-    ]
-    event.setdefault("ts", _now())
-    values = [event.get(f) for f in fields]
-    cur = _conn().execute(
-        f"INSERT INTO events ({','.join(fields)}) VALUES ({','.join(['?'] * len(fields))})",
-        values,
-    )
-    _conn().commit()
-    return int(cur.lastrowid)
+    event.setdefault("ts", _iso(datetime.now(timezone.utc)))
+    with _conn() as conn:
+        return _insert(conn, event)
+
+
+def insert_monitored_event(event: dict) -> bool:
+    with _conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        state = conn.execute("SELECT cleared_through FROM monitor_state WHERE singleton = 1").fetchone()
+        if state is not None and event["ts"] <= state["cleared_through"]:
+            return False
+        _insert(conn, event)
+        return True
 
 
 def recent_events(limit: int = 50, verdict: str | None = None) -> list[dict]:
     sql = "SELECT * FROM events"
-    params: list = []
-    if verdict in ("Suspicious", "Normal"):
+    params: tuple = (limit,)
+    if verdict is not None:
+        if verdict not in VERDICTS:
+            raise ValueError("verdict must be Suspicious or Normal")
         sql += " WHERE verdict = ?"
-        params.append(verdict)
-    sql += " ORDER BY id DESC LIMIT ?"
-    params.append(int(limit))
-    return [dict(r) for r in _conn().execute(sql, params).fetchall()]
+        params = (verdict, limit)
+    with _conn() as conn:
+        return [dict(row) for row in conn.execute(sql + " ORDER BY id DESC LIMIT ?", params)]
 
 
 def clear_events() -> int:
-    """Delete all events and reset the auto-increment counter. Returns rows removed."""
-    cur = _conn().execute("DELETE FROM events")
-    try:
-        _conn().execute("DELETE FROM sqlite_sequence WHERE name='events'")
-    except sqlite3.OperationalError:
-        pass
-    _conn().commit()
-    return cur.rowcount
+    with _conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        cleared = conn.execute("DELETE FROM events").rowcount
+        conn.execute(
+            """INSERT INTO monitor_state (singleton, cleared_through) VALUES (1, ?)
+               ON CONFLICT(singleton) DO UPDATE SET
+                   cleared_through = max(monitor_state.cleared_through, excluded.cleared_through)""",
+            (_iso(datetime.now(timezone.utc)),),
+        )
+        return cleared
 
 
-def get_stats() -> dict:
-    c = _conn()
-
-    def scalar(sql: str, params: tuple = ()) -> int:
-        row = c.execute(sql, params).fetchone()
-        return int(row[0]) if row and row[0] is not None else 0
-
-    total = scalar("SELECT COUNT(*) FROM events")
-    attacks = scalar("SELECT COUNT(*) FROM events WHERE prediction = 1")
-    normal = total - attacks
-
-    since_24h = (datetime.now(timezone.utc) - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    attacks_24h = scalar(
-        "SELECT COUNT(*) FROM events WHERE prediction = 1 AND ts >= ?", (since_24h,)
-    )
-
+def get_stats(now: datetime | None = None) -> dict:
+    now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).replace(microsecond=0)
+    since = now - timedelta(hours=24)
+    cutoff_hour = since.replace(minute=0, second=0, microsecond=0)
+    with _conn() as conn:
+        conn.execute("BEGIN")
+        counts = conn.execute(
+            """SELECT COUNT(*) AS requests, SUM(CASE WHEN prediction=1 THEN 1 ELSE 0 END) AS attacks
+               FROM events"""
+        ).fetchone()
+        buckets = {
+            row["bucket"]: (int(row["attacks"]), int(row["normal"]))
+            for row in conn.execute(
+                """SELECT substr(ts,1,13) AS bucket,
+                          SUM(CASE WHEN prediction=1 THEN 1 ELSE 0 END) AS attacks,
+                          SUM(CASE WHEN prediction=0 THEN 1 ELSE 0 END) AS normal
+                   FROM events WHERE ts >= ? AND ts <= ? GROUP BY bucket""",
+                (_iso(since), _iso(now)),
+            )
+        }
+        by_type = [
+            {"type": row["kind"], "count": row["count"]}
+            for row in conn.execute(
+                """SELECT COALESCE(NULLIF(attack_type, ''), 'Unknown') AS kind, COUNT(*) AS count
+                   FROM events WHERE prediction=1 GROUP BY kind ORDER BY count DESC, kind"""
+            )
+        ]
+    total = counts["requests"]
+    attacks = counts["attacks"] or 0
     timeseries = []
-    rows = {
-        r["bucket"]: (r["attacks"], r["normal"])
-        for r in c.execute(
-            """
-            SELECT substr(ts,1,13) AS bucket,
-                   SUM(prediction) AS attacks,
-                   SUM(CASE WHEN prediction=0 THEN 1 ELSE 0 END) AS normal
-            FROM events WHERE ts >= ? GROUP BY bucket
-            """,
-            (since_24h,),
-        ).fetchall()
-    }
-    now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
-    for i in range(23, -1, -1):
-        b = (now - timedelta(hours=i)).strftime("%Y-%m-%dT%H")
-        atk, nrm = rows.get(b, (0, 0))
+    for idx in range(25):
+        hour = cutoff_hour + timedelta(hours=idx)
+        flagged, normal = buckets.get(hour.strftime("%Y-%m-%dT%H"), (0, 0))
         timeseries.append({
-            "bucket": b + ":00Z",
-            "hour": b[-2:] + ":00",
-            "attacks": int(atk or 0),
-            "normal": int(nrm or 0),
+            "bucket": _iso(hour), "hour": hour.strftime("%H:00"),
+            "attacks": flagged, "normal": normal,
         })
-
-    by_type = [
-        {"type": r["attack_type"] or "Unknown", "count": int(r["n"])}
-        for r in c.execute(
-            "SELECT attack_type, COUNT(*) n FROM events WHERE prediction=1 "
-            "GROUP BY attack_type ORDER BY n DESC"
-        ).fetchall()
-    ]
-
     return {
         "totals": {
-            "requests": total,
-            "attacks": attacks,
-            "normal": normal,
+            "requests": total, "attacks": attacks, "normal": total - attacks,
             "attack_rate": round(100 * attacks / total, 1) if total else 0.0,
         },
-        "last_24h": {"attacks": attacks_24h},
-        "timeseries": timeseries,
-        "by_type": by_type,
+        "last_24h": {
+            "attacks": sum(bucket["attacks"] for bucket in timeseries),
+            "normal": sum(bucket["normal"] for bucket in timeseries),
+        },
+        "timeseries": timeseries, "by_type": by_type,
     }

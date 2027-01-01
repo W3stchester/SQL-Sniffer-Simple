@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Loader2,
@@ -35,14 +35,18 @@ const EXAMPLES: { label: string; payload: string; malicious: boolean }[] = [
 export default function Scanner({
   model,
   onScanned,
+  disabled,
 }: {
   model: ModelResponse | null
   onScanned?: () => void
+  disabled: boolean
 }) {
   const [query, setQuery] = useState('')
   const [result, setResult] = useState<ScanEvent | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const request = useRef<AbortController | null>(null)
+  useEffect(() => () => request.current?.abort(), [])
 
   const trainRows = model?.datasets?.train?.rows
   const evalRows = model?.datasets?.eval?.rows
@@ -55,18 +59,23 @@ export default function Scanner({
 
   async function analyze(payload?: string) {
     const q = (payload ?? query).trim()
-    if (!q) return
+    if (!q || disabled || request.current) return
+    const controller = new AbortController()
+    request.current = controller
     if (payload) setQuery(payload)
     setLoading(true)
     setError(null)
+    setResult(null)
     try {
-      const event = await postScan(q)
+      const event = await postScan(q, controller.signal)
+      if (controller.signal.aborted) return
       setResult(event)
       onScanned?.()
     } catch (e) {
-      setError((e as Error).message || 'Scan failed')
+      if (!controller.signal.aborted) setError((e as Error).message || 'Scan failed')
     } finally {
-      setLoading(false)
+      if (!controller.signal.aborted) setLoading(false)
+      request.current = null
     }
   }
 
@@ -78,7 +87,7 @@ export default function Scanner({
         </h1>
         <p className="mt-1 max-w-2xl text-[13.5px] leading-[1.5] text-[#8b95a7]">
           Inspect queries in real time with{' '}
-          {model?.model ? `a ${model.model} classifier` : 'a trained classifier'}{' '}
+          {model?.model ? `a ${model.model} classifier` : 'a classifier'}{' '}
           {sampleNote} to flag tautologies, UNION attacks, time-based blind
           probes, and more.
         </p>
@@ -89,8 +98,11 @@ export default function Scanner({
           <div className="flex flex-1 items-center rounded-md border border-[rgba(148,163,184,0.24)] bg-[#0c1017] focus-within:border-[rgba(59,130,246,0.65)]">
             <Search className="ml-3 h-4 w-4 shrink-0 text-[#8b95a7]" />
             <input
+              aria-label="SQL query or payload"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              disabled={loading}
+              maxLength={8192}
+              onChange={(e) => { setQuery(e.target.value); setResult(null); setError(null) }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') void analyze()
               }}
@@ -103,7 +115,7 @@ export default function Scanner({
           <button
             type="button"
             onClick={() => void analyze()}
-            disabled={loading || !query.trim()}
+            disabled={disabled || loading || !query.trim()}
             className="inline-flex h-10 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md border border-[rgba(147,197,253,0.25)] bg-[#3b82f6] px-5 text-[13px] font-semibold text-white transition hover:bg-[#2563eb] disabled:cursor-not-allowed disabled:opacity-45"
           >
             {loading ? (
@@ -125,6 +137,7 @@ export default function Scanner({
               type="button"
               key={ex.payload}
               onClick={() => void analyze(ex.payload)}
+              disabled={disabled || loading}
               className={`whitespace-nowrap rounded border px-2.5 py-1 font-mono text-[11px] transition ${
                 ex.malicious
                   ? 'border-[rgba(244,63,94,0.25)] bg-rose-500/[0.07] text-rose-300 hover:bg-rose-500/15'
@@ -196,7 +209,7 @@ function ResultCard({ event }: { event: ScanEvent }) {
             <span className="ml-0.5 text-sm font-medium text-[#8b95a7]">%</span>
           </div>
           <div className="text-[11px] font-medium text-[#647084]">
-            Confidence
+            Attack score
           </div>
         </div>
       </div>
