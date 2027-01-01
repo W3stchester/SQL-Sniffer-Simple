@@ -30,7 +30,6 @@ yarn-error.log*
 # ---- Runtime state (regenerated at run time) ----
 /runtime/
 logs/
-/ml/results/
 /ml/artifacts/active.joblib
 *.whl
 *.db

@@ -81,4 +81,6 @@ npm run lint
 npm run build
 ```
 
-The Python tests use temporary databases and make no requests to a live service. See [audit findings](docs/audit/findings.fa.md), [implementation report](docs/audit/followup.fa.md) and the [research record](docs/research/checkpoint-2.fa.md).
+The Python tests use temporary databases and make no requests to a live service.
+
+See the [presentation script](docs/PRESENT.md), [audit findings](docs/audit/findings.fa.md), and [implementation report](docs/audit/followup.fa.md). The original [first checkpoint](docs/check_point_1.md), [second checkpoint](docs/check_point_2.md), and [experiment results](ml/results/) are preserved for the thesis. The [research summary](docs/research/checkpoint-2.fa.md) explains how to read the historical results alongside the updated evaluation.

@@ -342,4 +342,6 @@ npm run build
 - [مستندات منشأ و اعتبارسنجی داده‌ها](data/PROVENANCE.md)
 - [یافته‌های ممیزی پروژه](docs/audit/findings.fa.md)
 - [گزارش پیاده‌سازی و اصلاحات](docs/audit/followup.fa.md)
-- [سوابق پژوهشی و نقطه بررسی دوم](docs/research/checkpoint-2.fa.md)
+- [سناریوی ارائهٔ کد](docs/PRESENT.md)
+- [چک‌پوینت اول](docs/check_point_1.md)، [چک‌پوینت دوم](docs/check_point_2.md) و [خروجی‌های تاریخی آزمایش‌ها](ml/results/) برای پایان‌نامه
+- [خلاصهٔ پژوهش و توضیح تفاوت ارزیابی تاریخی با ارزیابی فعلی](docs/research/checkpoint-2.fa.md)

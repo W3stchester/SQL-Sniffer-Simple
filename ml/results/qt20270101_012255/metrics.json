@@ -1,0 +1,169 @@
+{
+  "generated_at": "2026-12-31T22:02:33Z",
+  "mode": "quick_test",
+  "sklearn_version": "1.8.0",
+  "output_dir": "H:\\Final_Proj\\SQL-Sniffer-Simple\\ml\\results\\qt20270101_012255",
+  "config_json": "config.json",
+  "results_csv": "results.csv",
+  "dataset": {
+    "file": "train.csv",
+    "path": "data\\train.csv",
+    "rows": 30918
+  },
+  "split": {
+    "method": "StratifiedGroupKFold",
+    "grouping": "lowercase + strip + collapsed whitespace + operator spacing",
+    "n_splits": 5,
+    "fold": "all",
+    "folds_evaluated": 5,
+    "shuffle": true,
+    "random_state": 42
+  },
+  "evaluation": {
+    "metrics": [
+      "accuracy",
+      "precision",
+      "recall",
+      "f1",
+      "roc_auc",
+      "pr_auc"
+    ],
+    "primary_metric": "f1",
+    "thresholds": [
+      0.5
+    ],
+    "scale": "percentage (0-100)"
+  },
+  "validation": {
+    "enabled": true,
+    "file": "validation.csv",
+    "path": "data\\validation.csv",
+    "total_rows": 48099,
+    "evaluated_rows": 39245,
+    "unseen_only": true,
+    "primary_metric": "f1",
+    "thresholds": [
+      0.1,
+      0.15,
+      0.2,
+      0.25,
+      0.3,
+      0.35,
+      0.4,
+      0.45,
+      0.5
+    ]
+  },
+  "summary": {
+    "total_trials": 216,
+    "succeeded": 216,
+    "failed": 0,
+    "duration_sec": 577.641
+  },
+  "best_trial": {
+    "trial_id": 65,
+    "ranked_on": "validation",
+    "primary_metric": "f1",
+    "primary_score": 98.87,
+    "n_features": 94976,
+    "duration_sec": 0.6,
+    "vectorizer": "FeatureUnion(word 1-2 gram + char_wb 2-5 gram) -> VarianceThreshold",
+    "params": {
+      "classifier": {
+        "algorithm": "logistic_regression",
+        "params": {
+          "C": 0.1,
+          "solver": "liblinear",
+          "max_iter": 1000,
+          "class_weight": null,
+          "penalty": "l2",
+          "l1_ratio": null,
+          "tol": 0.0001,
+          "fit_intercept": true,
+          "dual": false,
+          "random_state": 42
+        }
+      },
+      "features": {
+        "word": {
+          "enabled": true,
+          "ngram_range": [
+            1,
+            2
+          ],
+          "min_df": 2,
+          "max_df": 1.0,
+          "max_features": 50000,
+          "binary": false,
+          "sublinear_tf": false
+        },
+        "char": {
+          "enabled": true,
+          "analyzer": "char_wb",
+          "ngram_range": [
+            2,
+            5
+          ],
+          "min_df": 2,
+          "max_df": 1.0,
+          "max_features": 80000,
+          "binary": true,
+          "sublinear_tf": false
+        },
+        "combination": {
+          "word_weight": 1.0,
+          "char_weight": 1.5
+        }
+      },
+      "feature_selection": {
+        "enabled": true,
+        "method": "variance_threshold",
+        "threshold": 0.0
+      },
+      "evaluation": {
+        "threshold": 0.5
+      },
+      "validation": {
+        "threshold": 0.15
+      }
+    },
+    "metrics": {
+      "accuracy": 99.59,
+      "precision": 99.94,
+      "recall": 98.94,
+      "f1": 99.43,
+      "roc_auc": 99.96,
+      "pr_auc": 99.95,
+      "confusion_matrix": {
+        "tn": 19530,
+        "fp": 7,
+        "fn": 121,
+        "tp": 11260
+      },
+      "samples": 30918
+    },
+    "metrics_std": {
+      "accuracy": 0.07,
+      "precision": 0.08,
+      "recall": 0.15,
+      "f1": 0.09,
+      "roc_auc": 0.02,
+      "pr_auc": 0.02
+    },
+    "validation_metrics": {
+      "accuracy": 99.19,
+      "precision": 99.01,
+      "recall": 98.73,
+      "f1": 98.87,
+      "roc_auc": 99.74,
+      "pr_auc": 99.68,
+      "confusion_matrix": {
+        "tn": 24956,
+        "fp": 140,
+        "fn": 179,
+        "tp": 13970
+      },
+      "samples": 39245
+    }
+  }
+}
