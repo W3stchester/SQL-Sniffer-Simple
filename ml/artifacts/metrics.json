@@ -1,12 +1,12 @@
 {
-  "generated_at": "2026-12-31T22:31:38Z",
+  "generated_at": "2027-01-01T00:27:16Z",
   "sklearn_version": "1.8.0",
   "model": "LogisticRegression",
   "model_params": {
-    "C": 0.1,
+    "C": 1.0,
     "solver": "liblinear",
     "max_iter": 1000,
-    "class_weight": null,
+    "class_weight": "balanced",
     "penalty": "l2",
     "l1_ratio": null,
     "tol": 0.0001,
@@ -14,10 +14,20 @@
     "dual": false,
     "random_state": 42
   },
-  "threshold": 0.15,
+  "threshold": 0.35,
+  "preprocessing": {
+    "normalize_sql": true
+  },
+  "inference": {
+    "sliding_window": {
+      "enabled": true,
+      "window_size": 200,
+      "stride": 100
+    }
+  },
   "features": {
-    "n_features": 108611,
-    "vectorizer": "FeatureUnion(word 1-2 gram + char_wb 2-5 gram) -> VarianceThreshold"
+    "n_features": 108568,
+    "vectorizer": "sql_norm -> FeatureUnion(word-tfidf 1-2 gram + char_wb-tfidf 2-5 gram) -> VarianceThreshold"
   },
   "datasets": {
     "train": {
@@ -31,50 +41,50 @@
     "overlap_note": "unseen-only excludes queries matching training after lowercasing, whitespace, and operator-spacing normalization"
   },
   "experiment_1": {
-    "accuracy": 99.5,
-    "precision": 99.43,
-    "recall": 99.21,
-    "f1": 99.32,
+    "accuracy": 99.6,
+    "precision": 99.52,
+    "recall": 99.38,
+    "f1": 99.45,
     "confusion_matrix": {
-      "tn": 3895,
-      "fp": 13,
-      "fn": 18,
-      "tp": 2258
+      "tn": 3897,
+      "fp": 11,
+      "fn": 14,
+      "tp": 2262
     },
     "samples": 6184,
     "train_size": 24734,
     "test_size": 6184
   },
   "experiment_2_full": {
-    "accuracy": 88.87,
-    "precision": 99.85,
-    "recall": 78.88,
-    "f1": 88.13,
+    "accuracy": 95.92,
+    "precision": 99.87,
+    "recall": 92.33,
+    "f1": 95.95,
     "confusion_matrix": {
-      "tn": 70483,
-      "fp": 92,
-      "fn": 16421,
-      "tp": 61328
+      "tn": 70482,
+      "fp": 93,
+      "fn": 5960,
+      "tp": 71789
     },
     "samples": 148324
   },
   "experiment_2_unseen": {
-    "accuracy": 84.55,
-    "precision": 99.82,
-    "recall": 70.51,
-    "f1": 82.64,
+    "accuracy": 94.39,
+    "precision": 99.85,
+    "recall": 89.39,
+    "f1": 94.33,
     "confusion_matrix": {
-      "tn": 50918,
-      "fp": 72,
-      "fn": 16398,
-      "tp": 39213
+      "tn": 50914,
+      "fp": 76,
+      "fn": 5903,
+      "tp": 49708
     },
     "samples": 106601
   },
   "headline": {
-    "accuracy": 84.55,
-    "precision": 99.82,
-    "recall": 70.51,
-    "f1": 82.64
+    "accuracy": 94.39,
+    "precision": 99.85,
+    "recall": 89.39,
+    "f1": 94.33
   }
 }
